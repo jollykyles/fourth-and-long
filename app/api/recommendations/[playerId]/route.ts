@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { scorePlayerAmbiguity } from "@/lib/signals/ambiguity";
 import { generateRecommendation } from "@/lib/claude/generate";
 
-// User-facing: the dashboard calls this for a specific roster player. Gated
-// by "must be signed in" (no subscription check yet — Lemon Squeezy is a
-// later build step) rather than CRON_SECRET, since this is meant to be
-// reachable from the browser. Reads/writes still go through the admin
+// Called from both the web dashboard (cookie session) and the extension's
+// background service worker (bearer token) — resolveAuthedUser handles
+// either. No subscription check yet (Lemon Squeezy is a later build step),
+// just "must be signed in" — this is the premium-tier call in the
+// extension's free/premium split, so that gate is exactly where a real
+// paywall check will eventually go. Reads/writes still go through the admin
 // client because the global cache tables (players / player_weekly_signals /
 // recommendations) intentionally have no RLS policies — see supabase/migrations/0001_init.sql.
 //
@@ -24,11 +26,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
   }
   const week = Number(weekParam);
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const authed = await resolveAuthedUser(req);
+  if (!authed) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
   const admin = createAdminClient();
 
