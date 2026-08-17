@@ -2,13 +2,14 @@ import { useState } from "react";
 
 interface FloatingPanelProps {
   platform: "sleeper" | "espn";
+  title?: string;
   children: React.ReactNode;
 }
 
 // Anchored bottom-right (see createShadowRootUi's alignment option at each
 // content script's call site), collapsed to just the mark by default so it
 // never gets in the way of the host site's own UI until clicked.
-export function FloatingPanel({ platform, children }: FloatingPanelProps) {
+export function FloatingPanel({ platform, title, children }: FloatingPanelProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -47,7 +48,7 @@ export function FloatingPanel({ platform, children }: FloatingPanelProps) {
             }}
           >
             <span style={{ font: "800 13px var(--font-display)", letterSpacing: "0.03em", color: "var(--chalk)" }}>
-              {platform === "espn" ? "ESPN" : "SLEEPER"} · CLOSE CALLS
+              {platform === "espn" ? "ESPN" : "SLEEPER"} · {title ?? "CLOSE CALLS"}
             </span>
             <button
               onClick={() => setOpen(false)}

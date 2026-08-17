@@ -1,7 +1,7 @@
 import { authStorage } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
 import { getLeague, getLeagueUsers, getLeagueRosters } from "@/lib/sleeperApi";
-import { fetchRosterFlags, fetchRecommendation, fetchMyLeagues } from "@/lib/backendApi";
+import { fetchRosterFlags, fetchRecommendation, fetchMyLeagues, fetchDraftBoard } from "@/lib/backendApi";
 import type { BackgroundRequest } from "@/lib/messages";
 
 interface AuthBridgeMessage {
@@ -70,5 +70,7 @@ async function handleBackgroundRequest(message: BackgroundRequest): Promise<unkn
       return fetchRecommendation(message.sleeperPlayerId, message.season, message.seasonType, message.week);
     case "backend:myLeagues":
       return fetchMyLeagues();
+    case "backend:draftBoard":
+      return fetchDraftBoard(message.season);
   }
 }
