@@ -37,3 +37,31 @@ export function computeSignalHash(input: CanonicalSignalInput): string {
 function roundOrNull(n: number | null): number | null {
   return n === null ? null : Math.round(n * 100) / 100;
 }
+
+export interface CanonicalPreseasonStatsInput {
+  gamesPlayed: number;
+  targets: number;
+  receptions: number;
+  receivingYards: number;
+  receivingTds: number;
+  rushAttempts: number;
+  rushingYards: number;
+  rushingTds: number;
+  passAttempts: number;
+  passCompletions: number;
+  passingYards: number;
+  passingTds: number;
+  interceptions: number;
+}
+
+// Drives draft_board_entries regeneration the same way computeSignalHash
+// drives recommendations regeneration — Claude only gets re-asked about a
+// player once their real aggregated production actually changes.
+export function computePreseasonStatsHash(input: CanonicalPreseasonStatsInput): string {
+  const canonical = Object.entries(input)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("|");
+
+  return createHash("sha256").update(canonical).digest("hex");
+}
