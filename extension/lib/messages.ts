@@ -1,0 +1,23 @@
+import { browser } from "#imports";
+import type { RosterFlagPlayer } from "@/lib/backendApi";
+
+// Internal message protocol between extension pages/content scripts and
+// the background service worker. Centralized here because literally every
+// external call (Sleeper's API, our own backend) has to go through the
+// background worker — content scripts are subject to normal CORS even
+// with host_permissions declared, only the background worker (and, per
+// Chrome's docs, extension pages like the popup) get the bypass. Routing
+// everything through one place removes any need to reason about that
+// per call site.
+export type BackgroundRequest =
+  | { type: "sleeper:getLeague"; leagueId: string }
+  | { type: "sleeper:getLeagueUsers"; leagueId: string }
+  | { type: "sleeper:getLeagueRosters"; leagueId: string }
+  | { type: "backend:rosterFlags"; players: RosterFlagPlayer[] }
+  | { type: "backend:recommendation"; sleeperPlayerId: string; season: string; week: number };
+
+export async function callBackground<T>(request: BackgroundRequest): Promise<T> {
+  const response = await browser.runtime.sendMessage(request);
+  if (response?.error) throw new Error(response.error);
+  return response.data as T;
+}
