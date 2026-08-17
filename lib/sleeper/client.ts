@@ -2,11 +2,13 @@
 // Docs: https://docs.sleeper.app/ — rate limit is ~90 requests/min per IP.
 const BASE_URL = "https://api.sleeper.app/v1";
 
-async function sleeperGet<T>(path: string): Promise<T> {
+async function sleeperGet<T>(path: string, opts: { cache?: boolean } = {}): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
-    // League/roster data changes during games; player dictionary is cached
-    // separately at the call site with a much longer revalidate window.
-    next: { revalidate: 60 },
+    // League/roster data changes during games. Next.js's own fetch data
+    // cache silently fails (and throws) for responses over 2MB, which the
+    // full player dictionary (~19MB) always exceeds — that call opts out
+    // and relies on the daily player-sync cron for freshness instead.
+    ...(opts.cache === false ? { cache: "no-store" as const } : { next: { revalidate: 60 } }),
   });
   if (!res.ok) {
     throw new Error(`Sleeper API ${path} failed: ${res.status} ${res.statusText}`);
@@ -74,5 +76,5 @@ export function getLeagueRosters(leagueId: string) {
 // guidance is to call this at most once a day, so this is only ever invoked
 // from the daily player-sync cron, never from a request handler.
 export function getAllPlayers() {
-  return sleeperGet<Record<string, SleeperPlayer>>("/players/nfl");
+  return sleeperGet<Record<string, SleeperPlayer>>("/players/nfl", { cache: false });
 }
