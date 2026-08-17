@@ -58,6 +58,12 @@ export async function refreshWeeklySignals(params: {
   const dayColumn = currentPracticeDayColumn(params.now ?? new Date());
   const season = String(params.seasonYear);
 
+  // nflverse only publishes a season's snap-count file once there's
+  // meaningful regular-season data to put in it — confirmed a genuine 404
+  // for the current season this early (preseason, no games with real
+  // counts yet), not a transient failure. Injury/practice data alone is
+  // still real and worth having, so a missing snap-count file degrades to
+  // null snap_pct fields instead of failing the whole refresh.
   const [injuries, snapHistory] = await Promise.all([
     fetchWeeklyInjuries({
       apiKey: params.sportradarApiKey,
@@ -66,7 +72,7 @@ export async function refreshWeeklySignals(params: {
       seasonType: params.seasonType,
       week: params.week,
     }),
-    fetchSeasonSnapCounts(params.seasonYear),
+    fetchSeasonSnapCounts(params.seasonYear).catch(() => []),
   ]);
 
   // PostgREST caps a single select at its configured max rows (1000 by
@@ -99,6 +105,7 @@ export async function refreshWeeklySignals(params: {
     .from("player_weekly_signals")
     .select("sleeper_player_id, practice_wed, practice_thu, practice_fri")
     .eq("season", season)
+    .eq("season_type", params.seasonType)
     .eq("week", params.week);
   const existingByPlayer = new Map((existingRows ?? []).map((r) => [r.sleeper_player_id, r]));
 
@@ -126,6 +133,7 @@ export async function refreshWeeklySignals(params: {
     return {
       sleeper_player_id: sleeperPlayerId,
       season,
+      season_type: params.seasonType,
       week: params.week,
       ...merged,
       game_status: signal.gameStatus,
@@ -141,7 +149,7 @@ export async function refreshWeeklySignals(params: {
   if (rows.length > 0) {
     const { error: upsertErr, count } = await admin
       .from("player_weekly_signals")
-      .upsert(rows, { onConflict: "sleeper_player_id,season,week", count: "exact" });
+      .upsert(rows, { onConflict: "sleeper_player_id,season,season_type,week", count: "exact" });
     if (upsertErr) throw new Error(`Couldn't write signals: ${upsertErr.message}`);
     written = count ?? rows.length;
   }

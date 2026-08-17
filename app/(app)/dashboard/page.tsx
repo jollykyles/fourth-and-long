@@ -19,6 +19,7 @@ interface RosterResponse {
   players: RosterPlayer[];
   signalsSeason: string | null;
   signalsWeek: number | null;
+  signalsSeasonType: string | null;
 }
 
 interface Recommendation {
@@ -151,12 +152,14 @@ function DashboardContent() {
             title="Starters"
             players={starters}
             season={roster?.signalsSeason ?? null}
+            seasonType={roster?.signalsSeasonType ?? null}
             week={roster?.signalsWeek ?? null}
           />
           <RosterSection
             title="Bench"
             players={bench}
             season={roster?.signalsSeason ?? null}
+            seasonType={roster?.signalsSeasonType ?? null}
             week={roster?.signalsWeek ?? null}
           />
 
@@ -177,11 +180,13 @@ function RosterSection({
   title,
   players,
   season,
+  seasonType,
   week,
 }: {
   title: string;
   players: RosterPlayer[];
   season: string | null;
+  seasonType: string | null;
   week: number | null;
 }) {
   if (players.length === 0) return null;
@@ -190,7 +195,7 @@ function RosterSection({
       <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{title}</h2>
       <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
         {players.map((p) => (
-          <PlayerRow key={p.playerId} player={p} season={season} week={week} />
+          <PlayerRow key={p.playerId} player={p} season={season} seasonType={seasonType} week={week} />
         ))}
       </ul>
     </section>
@@ -200,10 +205,12 @@ function RosterSection({
 function PlayerRow({
   player,
   season,
+  seasonType,
   week,
 }: {
   player: RosterPlayer;
   season: string | null;
+  seasonType: string | null;
   week: number | null;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -211,11 +218,11 @@ function PlayerRow({
   const [loading, setLoading] = useState(false);
 
   async function toggleExpand() {
-    if (!expanded && recommendation === undefined && player.sleeperPlayerId && season && week) {
+    if (!expanded && recommendation === undefined && player.sleeperPlayerId && season && seasonType && week) {
       setLoading(true);
       try {
         const res = await fetch(
-          `/api/recommendations/${player.sleeperPlayerId}?season=${season}&week=${week}`
+          `/api/recommendations/${player.sleeperPlayerId}?season=${season}&seasonType=${seasonType}&week=${week}`
         );
         const data = await res.json();
         setRecommendation(data.recommendation ?? null);

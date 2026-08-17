@@ -128,9 +128,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: "Unknown platform." }, { status: 400 });
     }
 
-    const { closeCallIds, signalsSeason, signalsWeek } = await computeCloseCallFlags(basePlayers, {
-      season: String(league.season),
-    });
+    const { closeCallIds, signalsSeason, signalsWeek, signalsSeasonType } = await computeCloseCallFlags(
+      basePlayers,
+      { season: String(league.season) }
+    );
 
     const players: RosterPlayer[] = basePlayers
       .map((p) => ({
@@ -145,6 +146,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       players,
       signalsSeason,
       signalsWeek,
+      signalsSeasonType,
     });
   } catch (err) {
     return NextResponse.json(

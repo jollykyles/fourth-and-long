@@ -21,6 +21,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
   const { searchParams } = new URL(req.url);
   const season = searchParams.get("season");
   const weekParam = searchParams.get("week");
+  const seasonType = searchParams.get("seasonType") ?? "REG";
   if (!season || !weekParam) {
     return NextResponse.json({ error: "season and week query params are required." }, { status: 400 });
   }
@@ -36,6 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     .select("*, players(full_name, position, nfl_team)")
     .eq("sleeper_player_id", playerId)
     .eq("season", season)
+    .eq("season_type", seasonType)
     .eq("week", week)
     .maybeSingle();
 
@@ -62,6 +64,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     .select("*")
     .eq("sleeper_player_id", playerId)
     .eq("season", season)
+    .eq("season_type", seasonType)
     .eq("week", week)
     .eq("signal_hash", signalRow.signal_hash)
     .maybeSingle();
@@ -91,6 +94,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
       .insert({
         sleeper_player_id: playerId,
         season,
+        season_type: seasonType,
         week,
         signal_hash: signalRow.signal_hash,
         is_close_call: true,
