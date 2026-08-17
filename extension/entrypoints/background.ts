@@ -1,5 +1,8 @@
 import { authStorage } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
+import { getLeague, getLeagueUsers, getLeagueRosters } from "@/lib/sleeperApi";
+import { fetchRosterFlags, fetchRecommendation } from "@/lib/backendApi";
+import type { BackgroundRequest } from "@/lib/messages";
 
 interface AuthBridgeMessage {
   type: "fourth-and-long:auth";
@@ -39,4 +42,31 @@ export default defineBackground(() => {
     });
     return true; // keep the message channel open for the async sendResponse above
   });
+
+  // Internal router (extension pages + content scripts -> here) — see
+  // lib/messages.ts for why every external call is centralized in the
+  // background worker instead of called directly from content scripts.
+  browser.runtime.onMessage.addListener((message: BackgroundRequest, _sender, sendResponse) => {
+    handleBackgroundRequest(message)
+      .then((data) => sendResponse({ data }))
+      .catch((err: unknown) =>
+        sendResponse({ error: err instanceof Error ? err.message : "Something went wrong." })
+      );
+    return true;
+  });
 });
+
+async function handleBackgroundRequest(message: BackgroundRequest): Promise<unknown> {
+  switch (message.type) {
+    case "sleeper:getLeague":
+      return getLeague(message.leagueId);
+    case "sleeper:getLeagueUsers":
+      return getLeagueUsers(message.leagueId);
+    case "sleeper:getLeagueRosters":
+      return getLeagueRosters(message.leagueId);
+    case "backend:rosterFlags":
+      return fetchRosterFlags(message.players);
+    case "backend:recommendation":
+      return fetchRecommendation(message.sleeperPlayerId, message.season, message.week);
+  }
+}

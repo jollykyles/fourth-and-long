@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getTokensCss } from "@/lib/tokens.css";
 import { authStorage, type StoredAuth } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
+import { SleeperConnect } from "@/components/SleeperConnect";
 
 export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null | undefined>(undefined);
@@ -79,20 +80,26 @@ export default function App() {
               Connected as <span style={{ color: "var(--accent-o)" }}>{auth.email}</span>
             </p>
             <p style={{ margin: "0 0 12px", color: "var(--chalk-dim)" }}>
-              Head to your ESPN or Sleeper roster page — close-call badges show up next to flagged players
+              Head to your ESPN or Sleeper roster page — a panel with close-call badges shows up
               automatically.
             </p>
-            <a
-              href={`${WEB_APP_URL}/dashboard`}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "var(--chalk-dim)", fontSize: 12 }}
-            >
-              Manage account →
-            </a>
           </>
         )}
       </div>
+
+      {auth && (
+        <div style={{ padding: "0 18px 18px" }}>
+          <SleeperConnect />
+        </div>
+      )}
+
+      {auth && (
+        <div style={{ padding: "0 18px 18px" }}>
+          <a href={`${WEB_APP_URL}/dashboard`} target="_blank" rel="noreferrer" style={{ color: "var(--chalk-dim)", fontSize: 12 }}>
+            Manage account →
+          </a>
+        </div>
+      )}
     </div>
   );
 }
