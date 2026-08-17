@@ -18,17 +18,22 @@ export async function POST(req: Request) {
   const admin = createAdminClient();
   const allPlayers = await getAllPlayers();
 
+  // Team defenses (and a handful of other entries) carry no full_name at
+  // all from Sleeper — only first_name/last_name ("New England" /
+  // "Patriots") — confirmed against the real dictionary. Falling back the
+  // same way the roster routes already do keeps them from being silently
+  // dropped from the cache entirely.
   const rows = Object.values(allPlayers)
-    .filter((p) => p.full_name)
     .map((p) => ({
       sleeper_player_id: p.player_id,
-      full_name: p.full_name,
+      full_name: p.full_name ?? `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim(),
       position: p.position,
       nfl_team: p.team,
       injury_status: p.injury_status,
       fantasy_positions: p.fantasy_positions,
       updated_at: new Date().toISOString(),
-    }));
+    }))
+    .filter((p) => p.full_name);
 
   let upserted = 0;
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {

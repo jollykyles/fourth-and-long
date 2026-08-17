@@ -1,13 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { parseEspnCookiePaste } from "@/lib/espn/parseCookiePaste";
 
 interface TeamOption {
   teamId: number;
   teamName: string;
   playerCount: number;
 }
+
+const CURRENT_YEAR = new Date().getFullYear();
+const SEASON_OPTIONS = Array.from({ length: 6 }, (_, i) => CURRENT_YEAR - i);
 
 // espn_s2/SWID are real session credentials, so unlike Sleeper's public
 // league id they're never carried in a URL — they go straight from this
@@ -16,24 +20,25 @@ interface TeamOption {
 export default function ConnectEspnLeaguePage() {
   const router = useRouter();
   const [leagueId, setLeagueId] = useState("");
-  const [espnS2, setEspnS2] = useState("");
-  const [swid, setSwid] = useState("");
+  const [seasonYear, setSeasonYear] = useState(CURRENT_YEAR);
+  const [cookiePaste, setCookiePaste] = useState("");
   const [leagueName, setLeagueName] = useState<string | null>(null);
   const [teams, setTeams] = useState<TeamOption[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  const seasonYear = new Date().getFullYear();
+  const parsed = useMemo(() => parseEspnCookiePaste(cookiePaste), [cookiePaste]);
+  const hasCredentials = Boolean(parsed.espnS2 && parsed.swid);
 
   async function findLeague() {
-    if (!leagueId.trim() || !espnS2.trim() || !swid.trim()) return;
+    if (!leagueId.trim() || !parsed.espnS2 || !parsed.swid) return;
     setStatus("loading");
     setErrorMessage("");
     try {
       const res = await fetch(`/api/espn/leagues/${leagueId.trim()}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ espnS2: espnS2.trim(), swid: swid.trim() }),
+        body: JSON.stringify({ espnS2: parsed.espnS2, swid: parsed.swid, seasonYear }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
@@ -47,6 +52,7 @@ export default function ConnectEspnLeaguePage() {
   }
 
   async function chooseTeam(teamId: number) {
+    if (!parsed.espnS2 || !parsed.swid) return;
     setStatus("saving");
     setErrorMessage("");
     try {
@@ -59,8 +65,8 @@ export default function ConnectEspnLeaguePage() {
           season: String(seasonYear),
           espnLeagueId: leagueId.trim(),
           espnTeamId: teamId,
-          espnS2: espnS2.trim(),
-          espnSwid: swid.trim(),
+          espnS2: parsed.espnS2,
+          espnSwid: parsed.swid,
         }),
       });
       const data = await res.json();
@@ -77,8 +83,8 @@ export default function ConnectEspnLeaguePage() {
       <div>
         <h1 className="text-2xl font-semibold">Connect your ESPN league</h1>
         <p className="mt-2 text-sm text-zinc-500">
-          ESPN doesn&apos;t offer a real login for apps like this, so it needs
-          two values from your own browser session instead of a password.
+          ESPN doesn&apos;t offer a real login for apps like this, so it needs a copy
+          of your browser&apos;s session cookies instead of a password.
         </p>
         <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-zinc-500">
           <li>
@@ -88,38 +94,53 @@ export default function ConnectEspnLeaguePage() {
             </a>{" "}
             and make sure you&apos;re logged in.
           </li>
-          <li>Open your browser&apos;s dev tools → Application (or Storage) → Cookies.</li>
+          <li>Open your browser&apos;s dev tools → Network tab, then reload the page.</li>
           <li>
-            Copy the values for <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">espn_s2</code> and{" "}
-            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">SWID</code>.
+            Click any request to <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">fantasy.espn.com</code>,
+            open Headers → Request Headers, and copy the entire{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">cookie</code> value.
           </li>
+          <li>Paste the whole thing below — no need to pick out individual values.</li>
         </ol>
       </div>
 
       <div className="flex flex-col gap-3">
-        <input
-          value={leagueId}
-          onChange={(e) => setLeagueId(e.target.value)}
-          placeholder="League ID (from your league's URL)"
-          className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        <div className="flex gap-2">
+          <input
+            value={leagueId}
+            onChange={(e) => setLeagueId(e.target.value)}
+            placeholder="League ID (from your league's URL)"
+            className="flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          />
+          <select
+            value={seasonYear}
+            onChange={(e) => setSeasonYear(Number(e.target.value))}
+            className="rounded-md border border-zinc-300 bg-transparent px-2 py-2 text-sm dark:border-zinc-700"
+          >
+            {SEASON_OPTIONS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        </div>
+        <textarea
+          value={cookiePaste}
+          onChange={(e) => setCookiePaste(e.target.value)}
+          placeholder="Paste the cookie header (or just espn_s2 and SWID) here"
+          rows={4}
+          className="rounded-md border border-zinc-300 px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
         />
-        <input
-          value={espnS2}
-          onChange={(e) => setEspnS2(e.target.value)}
-          placeholder="espn_s2"
-          type="password"
-          className="rounded-md border border-zinc-300 px-3 py-2 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900"
-        />
-        <input
-          value={swid}
-          onChange={(e) => setSwid(e.target.value)}
-          placeholder="SWID (including the curly braces)"
-          type="password"
-          className="rounded-md border border-zinc-300 px-3 py-2 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900"
-        />
+        {cookiePaste && (
+          <p className={`text-xs ${hasCredentials ? "text-emerald-600" : "text-amber-600"}`}>
+            {hasCredentials
+              ? "Found espn_s2 and SWID."
+              : `Still looking for: ${[!parsed.espnS2 && "espn_s2", !parsed.swid && "SWID"].filter(Boolean).join(", ")}`}
+          </p>
+        )}
         <button
           onClick={findLeague}
-          disabled={status === "loading"}
+          disabled={status === "loading" || !hasCredentials || !leagueId.trim()}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
         >
           {status === "loading" ? "Looking…" : "Find league"}
@@ -131,7 +152,8 @@ export default function ConnectEspnLeaguePage() {
       {leagueName && (
         <div className="flex flex-col gap-3">
           <h2 className="text-sm font-medium text-zinc-500">
-            Which team is yours in <span className="text-zinc-900 dark:text-zinc-100">{leagueName}</span>?
+            Which team is yours in <span className="text-zinc-900 dark:text-zinc-100">{leagueName}</span> (
+            {seasonYear})?
           </h2>
           <ul className="flex flex-col gap-2">
             {teams.map((team) => (

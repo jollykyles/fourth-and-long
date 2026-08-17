@@ -10,6 +10,8 @@
 //  2. Team display name is a single `name` field, not split `location`/`nickname`
 //     (that split is from an older API version).
 
+import { espnProTeamIdToSleeperAbbr } from "@/lib/espn/proTeams";
+
 const BASE_URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl";
 
 export interface EspnAuth {
@@ -123,6 +125,7 @@ export interface EspnRosterPlayer {
   name: string;
   position: string;
   proTeamId: number;
+  team: string | null;
   injuryStatus: string | null;
   isStarter: boolean;
 }
@@ -149,6 +152,7 @@ export async function getEspnTeamRoster(
       name: player.fullName,
       position: POSITION_MAP[player.defaultPositionId] ?? `POS_${player.defaultPositionId}`,
       proTeamId: player.proTeamId,
+      team: espnProTeamIdToSleeperAbbr(player.proTeamId),
       injuryStatus: status && status !== "ACTIVE" ? status : null,
       isStarter: !BENCH_SLOT_IDS.has(entry.lineupSlotId),
     };

@@ -29,6 +29,9 @@ export interface SleeperLeague {
   season: string;
   sport: string;
   total_rosters: number;
+  // Sleeper mints a new league_id every season and chains them backward via
+  // this field — null once you've walked back to the league's first season.
+  previous_league_id: string | null;
 }
 
 export interface SleeperUser {
