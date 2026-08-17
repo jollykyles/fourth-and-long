@@ -9,12 +9,10 @@ interface TeamOption {
   playerCount: number;
 }
 
-// TEMPORARY, same as the Sleeper connect flow: no Supabase yet, so nothing
-// is really persisted. Unlike Sleeper's public league ID, espn_s2/SWID are
-// real session credentials, so — unlike the Sleeper flow — this deliberately
-// does NOT carry state via URL params. It's held in sessionStorage (this
-// browser tab only, never sent anywhere except in a POST body to our own
-// API routes) until real per-user, encrypted storage exists.
+// espn_s2/SWID are real session credentials, so unlike Sleeper's public
+// league id they're never carried in a URL — they go straight from this
+// form to a POST body, are encrypted server-side (lib/crypto/secretBox.ts)
+// before being stored, and are never sent back to the browser again.
 export default function ConnectEspnLeaguePage() {
   const router = useRouter();
   const [leagueId, setLeagueId] = useState("");
@@ -22,8 +20,10 @@ export default function ConnectEspnLeaguePage() {
   const [swid, setSwid] = useState("");
   const [leagueName, setLeagueName] = useState<string | null>(null);
   const [teams, setTeams] = useState<TeamOption[]>([]);
-  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+
+  const seasonYear = new Date().getFullYear();
 
   async function findLeague() {
     if (!leagueId.trim() || !espnS2.trim() || !swid.trim()) return;
@@ -46,12 +46,30 @@ export default function ConnectEspnLeaguePage() {
     }
   }
 
-  function chooseTeam(teamId: number) {
-    sessionStorage.setItem(
-      "espnConnection",
-      JSON.stringify({ leagueId: leagueId.trim(), teamId, espnS2: espnS2.trim(), swid: swid.trim() })
-    );
-    router.push("/dashboard?platform=espn");
+  async function chooseTeam(teamId: number) {
+    setStatus("saving");
+    setErrorMessage("");
+    try {
+      const res = await fetch("/api/leagues", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: "espn",
+          leagueName,
+          season: String(seasonYear),
+          espnLeagueId: leagueId.trim(),
+          espnTeamId: teamId,
+          espnS2: espnS2.trim(),
+          espnSwid: swid.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Couldn't save that league.");
+      router.push(`/dashboard?leagueId=${data.id}`);
+    } catch (err) {
+      setStatus("error");
+      setErrorMessage(err instanceof Error ? err.message : "Couldn't save that league.");
+    }
   }
 
   return (
@@ -120,7 +138,8 @@ export default function ConnectEspnLeaguePage() {
               <li key={team.teamId}>
                 <button
                   onClick={() => chooseTeam(team.teamId)}
-                  className="w-full rounded-md border border-zinc-200 px-4 py-3 text-left text-sm hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
+                  disabled={status === "saving"}
+                  className="w-full rounded-md border border-zinc-200 px-4 py-3 text-left text-sm hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800 dark:hover:border-zinc-600"
                 >
                   <span className="font-medium">{team.teamName}</span>
                   <span className="ml-2 text-zinc-500">{team.playerCount} players</span>
