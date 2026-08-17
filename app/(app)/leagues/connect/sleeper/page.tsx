@@ -5,20 +5,18 @@ import { useRouter } from "next/navigation";
 
 interface RosterOption {
   rosterId: number;
+  ownerId: string | null;
   teamName: string;
   playerCount: number;
 }
 
-// TEMPORARY: until Supabase auth + sleeper_leagues persistence is wired up
-// (see plan build step 3), "connecting" a league just carries the choice
-// forward via URL params to the dashboard instead of saving it. Swap this
-// for a real insert into `sleeper_leagues` once auth exists.
 export default function ConnectLeaguePage() {
   const router = useRouter();
   const [leagueId, setLeagueId] = useState("");
   const [leagueName, setLeagueName] = useState<string | null>(null);
+  const [season, setSeason] = useState<string | null>(null);
   const [rosters, setRosters] = useState<RosterOption[]>([]);
-  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
   async function findLeague() {
@@ -30,6 +28,7 @@ export default function ConnectLeaguePage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
       setLeagueName(data.leagueName);
+      setSeason(data.season);
       setRosters(data.rosters);
       setStatus("idle");
     } catch (err) {
@@ -38,8 +37,29 @@ export default function ConnectLeaguePage() {
     }
   }
 
-  function chooseRoster(rosterId: number) {
-    router.push(`/dashboard?leagueId=${leagueId.trim()}&rosterId=${rosterId}`);
+  async function chooseRoster(roster: RosterOption) {
+    setStatus("saving");
+    setErrorMessage("");
+    try {
+      const res = await fetch("/api/leagues", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: "sleeper",
+          leagueName,
+          season,
+          sleeperLeagueId: leagueId.trim(),
+          sleeperUserId: roster.ownerId,
+          sleeperRosterId: roster.rosterId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Couldn't save that league.");
+      router.push(`/dashboard?leagueId=${data.id}`);
+    } catch (err) {
+      setStatus("error");
+      setErrorMessage(err instanceof Error ? err.message : "Couldn't save that league.");
+    }
   }
 
   return (
@@ -80,8 +100,9 @@ export default function ConnectLeaguePage() {
             {rosters.map((roster) => (
               <li key={roster.rosterId}>
                 <button
-                  onClick={() => chooseRoster(roster.rosterId)}
-                  className="w-full rounded-md border border-zinc-200 px-4 py-3 text-left text-sm hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
+                  onClick={() => chooseRoster(roster)}
+                  disabled={status === "saving"}
+                  className="w-full rounded-md border border-zinc-200 px-4 py-3 text-left text-sm hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800 dark:hover:border-zinc-600"
                 >
                   <span className="font-medium">{roster.teamName}</span>
                   <span className="ml-2 text-zinc-500">{roster.playerCount} players</span>
