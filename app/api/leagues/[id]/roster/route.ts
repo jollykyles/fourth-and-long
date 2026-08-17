@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
-import { getAllPlayers, getLeagueRosters, getNflState } from "@/lib/sleeper/client";
+import { getAllPlayers, getLeagueRosters } from "@/lib/sleeper/client";
 import { getEspnTeamRoster } from "@/lib/espn/client";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
-import { scorePlayerAmbiguity } from "@/lib/signals/ambiguity";
+import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 
 // Common shape both platforms normalize into for the dashboard.
 interface RosterPlayer {
@@ -128,43 +128,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: "Unknown platform." }, { status: 400 });
     }
 
-    const closeCallIds = new Set<string>();
-    let signalsSeason: string | null = null;
-    let signalsWeek: number | null = null;
-
-    const resolvedIds = basePlayers
-      .map((p) => p.sleeperPlayerId)
-      .filter((pid): pid is string => pid !== null);
-
-    if (resolvedIds.length > 0) {
-      const nflState = await getNflState();
-      if (nflState.season_type === "regular" && String(league.season) === nflState.season) {
-        const admin = createAdminClient();
-        const { data: signalRows } = await admin
-          .from("player_weekly_signals")
-          .select("sleeper_player_id, practice_wed, practice_thu, practice_fri, game_status, snap_pct, snap_pct_prev_avg")
-          .eq("season", nflState.season)
-          .eq("week", nflState.week)
-          .in("sleeper_player_id", resolvedIds);
-
-        const positionById = new Map(basePlayers.map((p) => [p.sleeperPlayerId, p.position]));
-        for (const row of signalRows ?? []) {
-          const ambiguity = scorePlayerAmbiguity({
-            playerId: row.sleeper_player_id,
-            position: positionById.get(row.sleeper_player_id) ?? "",
-            practiceWed: row.practice_wed,
-            practiceThu: row.practice_thu,
-            practiceFri: row.practice_fri,
-            gameStatus: row.game_status,
-            snapPct: row.snap_pct,
-            snapPctPrevAvg: row.snap_pct_prev_avg,
-          });
-          if (ambiguity.isCloseCall) closeCallIds.add(row.sleeper_player_id);
-        }
-        signalsSeason = nflState.season;
-        signalsWeek = nflState.week;
-      }
-    }
+    const { closeCallIds, signalsSeason, signalsWeek } = await computeCloseCallFlags(basePlayers, {
+      season: String(league.season),
+    });
 
     const players: RosterPlayer[] = basePlayers
       .map((p) => ({
