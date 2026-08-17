@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptSecret } from "@/lib/crypto/secretBox";
+import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 interface CreateLeagueBody {
   platform: "sleeper" | "espn";
@@ -15,19 +17,22 @@ interface CreateLeagueBody {
   espnSwid?: string;
 }
 
-// Lists the signed-in user's connected leagues. Never returns the encrypted
-// ESPN credential columns — the dashboard only needs enough to pick which
-// league is active; decryption happens server-side in the roster route.
-export async function GET() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+// Lists the signed-in user's connected leagues — both the web dashboard
+// (cookie session) and the extension's popup (bearer token, e.g. to build a
+// direct "open your ESPN team" link) call this. Never returns the encrypted
+// ESPN credential columns — callers only need enough to pick/link to a
+// league; decryption happens server-side in the roster route. Bearer auth
+// has no cookie session for RLS to key off, so this always queries via the
+// admin client, explicitly scoped to the resolved user id instead.
+export async function GET(req: Request) {
+  const authed = await resolveAuthedUser(req);
+  if (!authed) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
-  const { data, error } = await supabase
+  const admin = createAdminClient();
+  const { data, error } = await admin
     .from("leagues")
-    .select("id, platform, league_name, season, is_active, created_at")
+    .select("id, platform, league_name, season, is_active, created_at, espn_league_id, espn_team_id")
+    .eq("user_id", authed.userId)
     .order("created_at", { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

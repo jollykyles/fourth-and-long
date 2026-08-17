@@ -14,7 +14,8 @@ export type BackgroundRequest =
   | { type: "sleeper:getLeagueUsers"; leagueId: string }
   | { type: "sleeper:getLeagueRosters"; leagueId: string }
   | { type: "backend:rosterFlags"; players: RosterFlagPlayer[] }
-  | { type: "backend:recommendation"; sleeperPlayerId: string; season: string; week: number };
+  | { type: "backend:recommendation"; sleeperPlayerId: string; season: string; seasonType: string; week: number }
+  | { type: "backend:myLeagues" };
 
 export async function callBackground<T>(request: BackgroundRequest): Promise<T> {
   const response = await browser.runtime.sendMessage(request);

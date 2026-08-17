@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { getTokensCss } from "@/lib/tokens.css";
 import { sleeperLeagueStorage } from "@/lib/leagueStorage";
 import { callBackground } from "@/lib/messages";
+import { withTimeout } from "@/lib/withTimeout";
 import { FloatingPanel } from "@/components/FloatingPanel";
 import { RosterPanelList, type PanelPlayer } from "@/components/RosterPanelList";
 import type { SleeperRoster } from "@/lib/sleeperApi";
@@ -12,42 +13,50 @@ import { useEffect, useState } from "react";
 function SleeperPanel({ leagueId, rosterId }: { leagueId: string; rosterId: number }) {
   const [players, setPlayers] = useState<PanelPlayer[] | null>(null);
   const [season, setSeason] = useState<string | null>(null);
+  const [seasonType, setSeasonType] = useState<string | null>(null);
   const [week, setWeek] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
       try {
-        const rosters = await callBackground<SleeperRoster[]>({
-          type: "sleeper:getLeagueRosters",
-          leagueId,
-        });
+        const rosters = await withTimeout(
+          callBackground<SleeperRoster[]>({ type: "sleeper:getLeagueRosters", leagueId }),
+          10000,
+          "Sleeper didn't respond in time."
+        );
         const roster = rosters.find((r) => r.roster_id === rosterId);
         const playerIds = roster?.players ?? [];
 
-        const flags = await callBackground<{
-          results: RosterFlagResult[];
-          signalsSeason: string | null;
-          signalsWeek: number | null;
-        }>({
-          type: "backend:rosterFlags",
-          players: playerIds.map((id) => ({ sleeperPlayerId: id })),
-        });
+        const flags = await withTimeout(
+          callBackground<{
+            results: RosterFlagResult[];
+            signalsSeason: string | null;
+            signalsWeek: number | null;
+            signalsSeasonType: string | null;
+          }>({ type: "backend:rosterFlags", players: playerIds.map((id) => ({ sleeperPlayerId: id })) }),
+          10000,
+          "Couldn't reach Fourth & Long's servers."
+        );
 
         setPlayers(flags.results);
         setSeason(flags.signalsSeason);
+        setSeasonType(flags.signalsSeasonType);
         setWeek(flags.signalsWeek);
-      } catch {
-        setPlayers([]);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
       }
     })();
   }, [leagueId, rosterId]);
 
   return (
     <FloatingPanel platform="sleeper">
-      {players === null ? (
+      {error && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{error}</p>}
+      {!error && players === null && (
         <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading…</p>
-      ) : (
-        <RosterPanelList players={players} season={season} week={week} />
+      )}
+      {!error && players !== null && (
+        <RosterPanelList players={players} season={season} seasonType={seasonType} week={week} />
       )}
     </FloatingPanel>
   );

@@ -58,6 +58,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const season = body.season ? String(body.season) : undefined;
   const week = body.week;
+  const seasonType = body.seasonType ? String(body.seasonType) : "REG";
   if (!season || !week) {
     return NextResponse.json({ error: "season and week are required." }, { status: 400 });
   }
@@ -71,6 +72,7 @@ export async function POST(req: Request) {
         .from("player_weekly_signals")
         .select("*, players(full_name, position, nfl_team)")
         .eq("season", season)
+        .eq("season_type", seasonType)
         .eq("week", week)
         .range(offset, offset + PAGE_SIZE - 1)
     );
@@ -105,6 +107,7 @@ export async function POST(req: Request) {
         .from("recommendations")
         .select("sleeper_player_id, signal_hash")
         .eq("season", season)
+        .eq("season_type", seasonType)
         .eq("week", week)
         .range(offset, offset + PAGE_SIZE - 1)
     );
@@ -142,6 +145,7 @@ export async function POST(req: Request) {
       const { error: insertErr } = await admin.from("recommendations").insert({
         sleeper_player_id: row.sleeper_player_id,
         season,
+        season_type: seasonType,
         week,
         signal_hash: row.signal_hash,
         is_close_call: true,

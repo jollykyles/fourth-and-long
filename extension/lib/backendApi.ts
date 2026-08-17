@@ -21,6 +21,15 @@ export interface Recommendation {
   reasoning_markdown: string;
 }
 
+export interface MyLeague {
+  id: string;
+  platform: "sleeper" | "espn";
+  league_name: string;
+  season: string;
+  espn_league_id: string | null;
+  espn_team_id: number | null;
+}
+
 // Only ever called from the background service worker — extension pages
 // and content scripts both relay through it (see background.ts's onMessage
 // handler) so there's exactly one place that needs host_permissions-based
@@ -42,19 +51,27 @@ async function authedFetch(path: string, init?: RequestInit) {
   return data;
 }
 
-export async function fetchRosterFlags(
-  players: RosterFlagPlayer[]
-): Promise<{ results: RosterFlagResult[]; signalsSeason: string | null; signalsWeek: number | null }> {
+export async function fetchRosterFlags(players: RosterFlagPlayer[]): Promise<{
+  results: RosterFlagResult[];
+  signalsSeason: string | null;
+  signalsWeek: number | null;
+  signalsSeasonType: string | null;
+}> {
   return authedFetch("/api/extension/roster-flags", {
     method: "POST",
     body: JSON.stringify({ players }),
   });
 }
 
+export async function fetchMyLeagues(): Promise<{ leagues: MyLeague[] }> {
+  return authedFetch("/api/leagues");
+}
+
 export async function fetchRecommendation(
   sleeperPlayerId: string,
   season: string,
+  seasonType: string,
   week: number
 ): Promise<{ recommendation: Recommendation | null; isCloseCall: boolean }> {
-  return authedFetch(`/api/recommendations/${sleeperPlayerId}?season=${season}&week=${week}`);
+  return authedFetch(`/api/recommendations/${sleeperPlayerId}?season=${season}&seasonType=${seasonType}&week=${week}`);
 }

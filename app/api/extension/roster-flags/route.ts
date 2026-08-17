@@ -87,7 +87,7 @@ export async function POST(req: Request) {
     }
   }
 
-  const { closeCallIds, signalsSeason, signalsWeek } = await computeCloseCallFlags(
+  const { closeCallIds, signalsSeason, signalsWeek, signalsSeasonType } = await computeCloseCallFlags(
     resolvedIds.map((id) => ({ sleeperPlayerId: id, position: id ? (detailsById.get(id)?.position ?? null) : null }))
   );
 
@@ -102,5 +102,5 @@ export async function POST(req: Request) {
     };
   });
 
-  return NextResponse.json({ results, signalsSeason, signalsWeek });
+  return NextResponse.json({ results, signalsSeason, signalsWeek, signalsSeasonType });
 }

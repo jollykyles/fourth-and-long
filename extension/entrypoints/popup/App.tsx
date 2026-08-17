@@ -3,6 +3,7 @@ import { getTokensCss } from "@/lib/tokens.css";
 import { authStorage, type StoredAuth } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
 import { SleeperConnect } from "@/components/SleeperConnect";
+import { MyLeagues } from "@/components/MyLeagues";
 
 export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null | undefined>(undefined);
@@ -45,12 +46,12 @@ export default function App() {
         <div style={{ font: "800 15px var(--font-display)", letterSpacing: "0.03em" }}>FOURTH & LONG</div>
       </header>
 
-      <div style={{ padding: 18 }}>
-        {auth === undefined && <p style={{ color: "var(--chalk-dim)" }}>Loading…</p>}
+      <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+        {auth === undefined && <p style={{ color: "var(--chalk-dim)", margin: 0 }}>Loading…</p>}
 
         {auth === null && (
           <>
-            <p style={{ margin: "0 0 12px", color: "var(--chalk-dim)" }}>
+            <p style={{ margin: 0, color: "var(--chalk-dim)" }}>
               Connect your account to see close-call badges and AI reasoning right on your ESPN or Sleeper
               roster page.
             </p>
@@ -76,30 +77,33 @@ export default function App() {
 
         {auth && (
           <>
-            <p style={{ margin: "0 0 12px" }}>
+            <p style={{ margin: 0 }}>
               Connected as <span style={{ color: "var(--accent-o)" }}>{auth.email}</span>
             </p>
-            <p style={{ margin: "0 0 12px", color: "var(--chalk-dim)" }}>
-              Head to your ESPN or Sleeper roster page — a panel with close-call badges shows up
-              automatically.
-            </p>
+
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: 6,
+                background: "var(--board-raised)",
+                fontSize: 11,
+                color: "var(--chalk-dim)",
+                lineHeight: 1.4,
+              }}
+            >
+              It&apos;s preseason — most leagues haven&apos;t drafted yet, and close-call reasoning only
+              tracks the live regular season. Nothing to flag yet is expected right now, not broken.
+            </div>
+
+            <MyLeagues />
+            <SleeperConnect />
+
+            <a href={`${WEB_APP_URL}/dashboard`} target="_blank" rel="noreferrer" style={{ color: "var(--chalk-dim)", fontSize: 12 }}>
+              Manage account →
+            </a>
           </>
         )}
       </div>
-
-      {auth && (
-        <div style={{ padding: "0 18px 18px" }}>
-          <SleeperConnect />
-        </div>
-      )}
-
-      {auth && (
-        <div style={{ padding: "0 18px 18px" }}>
-          <a href={`${WEB_APP_URL}/dashboard`} target="_blank" rel="noreferrer" style={{ color: "var(--chalk-dim)", fontSize: 12 }}>
-            Manage account →
-          </a>
-        </div>
-      )}
     </div>
   );
 }
