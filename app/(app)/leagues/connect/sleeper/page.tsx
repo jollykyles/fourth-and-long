@@ -15,20 +15,24 @@ export default function ConnectLeaguePage() {
   const [leagueId, setLeagueId] = useState("");
   const [leagueName, setLeagueName] = useState<string | null>(null);
   const [season, setSeason] = useState<string | null>(null);
+  const [previousLeagueId, setPreviousLeagueId] = useState<string | null>(null);
   const [rosters, setRosters] = useState<RosterOption[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  async function findLeague() {
-    if (!leagueId.trim()) return;
+  async function findLeague(idToQuery?: string) {
+    const id = (idToQuery ?? leagueId).trim();
+    if (!id) return;
     setStatus("loading");
     setErrorMessage("");
     try {
-      const res = await fetch(`/api/sleeper/leagues/${leagueId.trim()}`);
+      const res = await fetch(`/api/sleeper/leagues/${id}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+      setLeagueId(id);
       setLeagueName(data.leagueName);
       setSeason(data.season);
+      setPreviousLeagueId(data.previousLeagueId);
       setRosters(data.rosters);
       setStatus("idle");
     } catch (err) {
@@ -81,7 +85,7 @@ export default function ConnectLeaguePage() {
           className="flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
         />
         <button
-          onClick={findLeague}
+          onClick={() => findLeague()}
           disabled={status === "loading"}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
         >
@@ -93,9 +97,24 @@ export default function ConnectLeaguePage() {
 
       {leagueName && (
         <div className="flex flex-col gap-3">
-          <h2 className="text-sm font-medium text-zinc-500">
-            Which roster is yours in <span className="text-zinc-900 dark:text-zinc-100">{leagueName}</span>?
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium text-zinc-500">
+              Which roster is yours in{" "}
+              <span className="text-zinc-900 dark:text-zinc-100">
+                {leagueName} ({season})
+              </span>
+              ?
+            </h2>
+            {previousLeagueId && (
+              <button
+                onClick={() => findLeague(previousLeagueId)}
+                disabled={status === "loading"}
+                className="shrink-0 text-xs text-zinc-500 underline hover:text-zinc-700 disabled:opacity-50 dark:hover:text-zinc-300"
+              >
+                ← View {season ? Number(season) - 1 : "previous"} season
+              </button>
+            )}
+          </div>
           <ul className="flex flex-col gap-2">
             {rosters.map((roster) => (
               <li key={roster.rosterId}>

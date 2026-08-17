@@ -31,6 +31,7 @@ export async function GET(
     return NextResponse.json({
       leagueName: league.name,
       season: league.season,
+      previousLeagueId: league.previous_league_id,
       rosters: rosterOptions,
     });
   } catch {
