@@ -21,6 +21,17 @@ export interface Recommendation {
   reasoning_markdown: string;
 }
 
+export interface DraftBoardEntry {
+  sleeperPlayerId: string;
+  name: string;
+  team: string | null;
+  position: string;
+  rank: number;
+  score: number;
+  verdict: "target" | "sleeper" | "watch" | null;
+  reasoningMarkdown: string | null;
+}
+
 export interface MyLeague {
   id: string;
   platform: "sleeper" | "espn";
@@ -65,6 +76,10 @@ export async function fetchRosterFlags(players: RosterFlagPlayer[]): Promise<{
 
 export async function fetchMyLeagues(): Promise<{ leagues: MyLeague[] }> {
   return authedFetch("/api/leagues");
+}
+
+export async function fetchDraftBoard(season: string): Promise<{ board: DraftBoardEntry[]; season: string }> {
+  return authedFetch(`/api/extension/draft-board?season=${season}`);
 }
 
 export async function fetchRecommendation(
