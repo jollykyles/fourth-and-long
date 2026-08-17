@@ -1,0 +1,15 @@
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <rect width="128" height="128" rx="26" fill="#12211C"/>
+
+  <!-- straight route line, O to X -->
+  <line x1="40" y1="88" x2="86" y2="42" stroke="#F4F1E8" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- O: start position -->
+  <circle cx="40" cy="88" r="20" fill="none" stroke="#F2A93B" stroke-width="11"/>
+
+  <!-- X: cut point -->
+  <g stroke="#D65B4A" stroke-width="11" stroke-linecap="round">
+    <line x1="70" y1="30" x2="102" y2="62"/>
+    <line x1="102" y1="30" x2="70" y2="62"/>
+  </g>
+</svg>
