@@ -13,6 +13,16 @@ export function normalizeName(name: string): string {
     .trim();
 }
 
+// Sportradar and Sleeper agree on every team alias except the Rams —
+// Sportradar uses "LA", Sleeper uses "LAR" — confirmed against a real
+// week's full alias list from both sources. Shared by every Sportradar-
+// sourced matcher (injury signals, preseason stats).
+const SPORTRADAR_TO_SLEEPER_ABBR: Record<string, string> = { LA: "LAR" };
+
+export function normalizeSportradarTeam(alias: string): string {
+  return SPORTRADAR_TO_SLEEPER_ABBR[alias] ?? alias;
+}
+
 export type NameTeamIndex = Map<string, string>;
 
 /** Builds a "normalized name|team -> sleeper_player_id" lookup once per batch. */

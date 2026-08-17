@@ -1,5 +1,5 @@
 import type { RawInjurySignal } from "@/lib/signals/sportradar";
-import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { buildNameTeamIndex, lookupByNameTeam, normalizeSportradarTeam } from "@/lib/players/nameMatch";
 
 // Sportradar and Sleeper don't share a player ID space, so signals coming from
 // Sportradar have to be matched to Sleeper's `sleeper_player_id` by name + team.
@@ -7,15 +7,6 @@ import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 // known failure modes. Unmatched signals are reported, not silently dropped,
 // so match quality can be tuned from real data during the beta step in the
 // plan rather than guessed at now.
-
-// Sportradar and Sleeper agree on every team alias except the Rams — Sportradar
-// uses "LA", Sleeper uses "LAR" — confirmed against a real week's full alias
-// list from both sources.
-const TEAM_ALIAS_TO_SLEEPER: Record<string, string> = { LA: "LAR" };
-
-function normalizeTeam(alias: string): string {
-  return TEAM_ALIAS_TO_SLEEPER[alias] ?? alias;
-}
 
 export interface MatchResult {
   signal: RawInjurySignal;
@@ -33,6 +24,6 @@ export function matchSignalsToSleeperIds(
   const index = buildNameTeamIndex(sleeperPlayers);
   return signals.map((signal) => ({
     signal,
-    sleeperPlayerId: lookupByNameTeam(index, signal.fullName, normalizeTeam(signal.team)),
+    sleeperPlayerId: lookupByNameTeam(index, signal.fullName, normalizeSportradarTeam(signal.team)),
   }));
 }
