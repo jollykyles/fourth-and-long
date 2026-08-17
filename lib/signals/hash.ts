@@ -1,0 +1,39 @@
+import { createHash } from "node:crypto";
+import type { PracticeStatus, GameStatus } from "@/lib/signals/sportradar";
+
+// Recomputed every time a player's signals are refreshed. Recommendations are
+// only regenerated when this hash actually changes (see player_weekly_signals /
+// recommendations schema) — this is what keeps LLM spend proportional to real
+// changes in the world, not to how often the cron happens to run.
+export interface CanonicalSignalInput {
+  practiceWed: PracticeStatus;
+  practiceThu: PracticeStatus;
+  practiceFri: PracticeStatus;
+  gameStatus: GameStatus;
+  snapPct: number | null;
+  snapPctPrevAvg: number | null;
+}
+
+export function computeSignalHash(input: CanonicalSignalInput): string {
+  // Fixed key order and null->"null" normalization so the same underlying
+  // values always canonicalize to the same string, and therefore same hash,
+  // regardless of object construction order.
+  const canonical = [
+    ["practiceWed", input.practiceWed],
+    ["practiceThu", input.practiceThu],
+    ["practiceFri", input.practiceFri],
+    ["gameStatus", input.gameStatus],
+    ["snapPct", roundOrNull(input.snapPct)],
+    ["snapPctPrevAvg", roundOrNull(input.snapPctPrevAvg)],
+  ]
+    .map(([key, value]) => `${key}=${value ?? "null"}`)
+    .join("|");
+
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+// Snap % trends are noisy at high precision (e.g. 0.6667 vs 0.6668 shouldn't
+// force a fresh $-spending regeneration) — round before hashing.
+function roundOrNull(n: number | null): number | null {
+  return n === null ? null : Math.round(n * 100) / 100;
+}
