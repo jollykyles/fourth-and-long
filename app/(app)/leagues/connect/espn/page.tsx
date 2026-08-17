@@ -84,23 +84,45 @@ export default function ConnectEspnLeaguePage() {
         <h1 className="text-2xl font-semibold">Connect your ESPN league</h1>
         <p className="mt-2 text-sm text-zinc-500">
           ESPN doesn&apos;t offer a real login for apps like this, so it needs a copy
-          of your browser&apos;s session cookies instead of a password.
+          of two values from your browser instead of a password. It looks fiddly
+          the first time, but it&apos;s five short steps and you only do it once.
         </p>
-        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-zinc-500">
+
+        <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
           <li>
             Open{" "}
-            <a href="https://fantasy.espn.com" target="_blank" rel="noreferrer" className="underline">
+            <a href="https://fantasy.espn.com" target="_blank" rel="noreferrer" className="font-medium underline">
               fantasy.espn.com
             </a>{" "}
-            and make sure you&apos;re logged in.
+            in another tab and make sure you&apos;re logged in.
           </li>
-          <li>Open your browser&apos;s dev tools → Network tab, then reload the page.</li>
           <li>
-            Click any request to <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">fantasy.espn.com</code>,
-            open Headers → Request Headers, and copy the entire{" "}
-            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">cookie</code> value.
+            <span className="font-medium text-zinc-900 dark:text-zinc-100">Open your browser&apos;s dev tools.</span>{" "}
+            Right-click anywhere on the ESPN page and choose <b>Inspect</b> (or press{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">F12</code>, or{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">Cmd+Option+I</code> on a Mac).
           </li>
-          <li>Paste the whole thing below — no need to pick out individual values.</li>
+          <li>
+            <span className="font-medium text-zinc-900 dark:text-zinc-100">Find the cookie list.</span> In the panel
+            that opens, click the tab called{" "}
+            <b>Application</b> (Chrome/Edge) or <b>Storage</b> (Firefox/Safari) — if you don&apos;t see it, look for a{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">»</code> to reveal more tabs. Then in the
+            left sidebar, open <b>Cookies</b> and click{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">https://fantasy.espn.com</code>.
+          </li>
+          <li>
+            <span className="font-medium text-zinc-900 dark:text-zinc-100">Copy two values.</span> You&apos;ll see a
+            table of cookies. Find the row named{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">espn_s2</code>, click into its{" "}
+            <b>Value</b> column, select the whole thing (it&apos;s long) and copy it. Do the same for the row named{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">SWID</code> (its value looks like{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">{"{ABC-123-...}"}</code>).
+          </li>
+          <li>
+            <span className="font-medium text-zinc-900 dark:text-zinc-100">Paste both below</span>, one after the
+            other, into the one box — order doesn&apos;t matter, and it&apos;s fine if you paste the row label along
+            with the value. It&apos;ll confirm below once it finds both.
+          </li>
         </ol>
       </div>
 
@@ -127,14 +149,14 @@ export default function ConnectEspnLeaguePage() {
         <textarea
           value={cookiePaste}
           onChange={(e) => setCookiePaste(e.target.value)}
-          placeholder="Paste the cookie header (or just espn_s2 and SWID) here"
+          placeholder={"Paste the espn_s2 value here, then the SWID value right after it"}
           rows={4}
           className="rounded-md border border-zinc-300 px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
         />
         {cookiePaste && (
           <p className={`text-xs ${hasCredentials ? "text-emerald-600" : "text-amber-600"}`}>
             {hasCredentials
-              ? "Found espn_s2 and SWID."
+              ? "✓ Found both values — you're set."
               : `Still looking for: ${[!parsed.espnS2 && "espn_s2", !parsed.swid && "SWID"].filter(Boolean).join(", ")}`}
           </p>
         )}
