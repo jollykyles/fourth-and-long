@@ -5,14 +5,25 @@ import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 
 interface RequestPlayer {
-  // Provide directly when already known (Sleeper — its own roster API
-  // already returns the real sleeper_player_id, no matching needed). Omit
-  // for ESPN, where it gets resolved by name+team the same way
-  // app/api/leagues/[id]/roster/route.ts already does for the web dashboard.
+  // Sleeper: provide this directly — its own roster API already returns
+  // the real sleeper_player_id, and its player-dictionary endpoint is a
+  // ~19MB download not worth fetching client-side just for a name, so name
+  // isn't required here at all (the response below fills it in from our
+  // own cached players table).
   sleeperPlayerId?: string;
-  name: string;
+  // ESPN: omit sleeperPlayerId: these get resolved by name+team, same as
+  // app/api/leagues/[id]/roster/route.ts does for the web dashboard.
+  name?: string;
+  team?: string | null;
+  position?: string;
+}
+
+interface ResultPlayer {
+  sleeperPlayerId: string | null;
+  name: string | null;
+  position: string | null;
   team: string | null;
-  position: string;
+  isCloseCall: boolean;
 }
 
 // Bearer-token-authed (the extension's background service worker, not a
@@ -30,11 +41,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "players array is required." }, { status: 400 });
   }
 
-  const needsMatching = players.filter((p) => !p.sleeperPlayerId);
+  const admin = createAdminClient();
+
+  // Step 1: resolve every player to a sleeper_player_id. Already known for
+  // Sleeper; matched by name+team (or team-only for D/ST) for ESPN.
+  const needsMatching = players.filter((p) => !p.sleeperPlayerId && p.name);
   const nameTeamIndex = new Map<string, string>();
   if (needsMatching.length > 0) {
-    const admin = createAdminClient();
-    const names = needsMatching.map((p) => p.name);
+    const names = needsMatching.map((p) => p.name!);
     const { data: candidates } = await admin
       .from("players")
       .select("sleeper_player_id, full_name, nfl_team")
@@ -49,24 +63,44 @@ export async function POST(req: Request) {
       // "Patriots D/ST" and our cache's "New England Patriots" never match
       // by name, but Sleeper's defense player_id IS the team abbreviation.
       const resolved =
-        p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(index, p.name, p.team) : null;
+        p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(index, p.name!, p.team) : null;
       if (resolved) nameTeamIndex.set(`${p.name}|${p.team}`, resolved);
     }
   }
 
-  const resolvedPlayers = players.map((p) => ({
-    ...p,
-    sleeperPlayerId: p.sleeperPlayerId ?? nameTeamIndex.get(`${p.name}|${p.team}`) ?? null,
-  }));
+  const resolvedIds = players.map(
+    (p) => p.sleeperPlayerId ?? (p.name ? nameTeamIndex.get(`${p.name}|${p.team}`) : undefined) ?? null
+  );
 
-  const { closeCallIds, signalsSeason, signalsWeek } = await computeCloseCallFlags(resolvedPlayers);
+  // Step 2: look up canonical display details (name/position/team) for
+  // every resolved id from our own cache — the caller never needs its own
+  // copy of player data, Sleeper's or otherwise.
+  const uniqueIds = [...new Set(resolvedIds.filter((id): id is string => id !== null))];
+  const detailsById = new Map<string, { full_name: string | null; position: string | null; nfl_team: string | null }>();
+  if (uniqueIds.length > 0) {
+    const { data: details } = await admin
+      .from("players")
+      .select("sleeper_player_id, full_name, position, nfl_team")
+      .in("sleeper_player_id", uniqueIds);
+    for (const d of details ?? []) {
+      detailsById.set(d.sleeper_player_id, { full_name: d.full_name, position: d.position, nfl_team: d.nfl_team });
+    }
+  }
 
-  const results = resolvedPlayers.map((p) => ({
-    name: p.name,
-    team: p.team,
-    sleeperPlayerId: p.sleeperPlayerId,
-    isCloseCall: p.sleeperPlayerId ? closeCallIds.has(p.sleeperPlayerId) : false,
-  }));
+  const { closeCallIds, signalsSeason, signalsWeek } = await computeCloseCallFlags(
+    resolvedIds.map((id) => ({ sleeperPlayerId: id, position: id ? (detailsById.get(id)?.position ?? null) : null }))
+  );
+
+  const results: ResultPlayer[] = resolvedIds.map((id) => {
+    const details = id ? detailsById.get(id) : undefined;
+    return {
+      sleeperPlayerId: id,
+      name: details?.full_name ?? null,
+      position: details?.position ?? null,
+      team: details?.nfl_team ?? null,
+      isCloseCall: id ? closeCallIds.has(id) : false,
+    };
+  });
 
   return NextResponse.json({ results, signalsSeason, signalsWeek });
 }
