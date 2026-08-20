@@ -25,10 +25,15 @@ export interface FreeAgentCandidate {
   espnPlayerId: number;
   sleeperPlayerId: string | null;
   position: string;
+  // ESPN's own kona_player_info status ("FREEAGENT" or "WAIVERS" in every
+  // capture seen so far) — determines which of lib/espn/write.ts's two
+  // add transactions the caller needs to send, not interchangeable.
+  status: string;
 }
 
 export interface WaiverDecision {
   addEspnPlayerId: number;
+  addStatus: string;
   dropEspnPlayerId: number;
   position: string;
   reason: string;
@@ -66,6 +71,7 @@ export function computeWaiverDecisions(
 
     decisions.push({
       addEspnPlayerId: bestFreeAgent.fa.espnPlayerId,
+      addStatus: bestFreeAgent.fa.status,
       dropEspnPlayerId: dropCandidate.player.espnPlayerId,
       position,
       reason:

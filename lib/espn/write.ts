@@ -76,7 +76,11 @@ interface EspnTransactionItem {
 interface EspnTransactionBody {
   isLeagueManager: boolean;
   teamId: number;
-  type: "ROSTER" | "WAIVER";
+  // FREEAGENT confirmed via a real captured successful add/drop of a
+  // truly uncontested player — same envelope as WAIVER, but no bidAmount
+  // key at all (not even null) and, per that same capture, ESPN executes
+  // it instantly rather than ever queuing it.
+  type: "ROSTER" | "WAIVER" | "FREEAGENT";
   memberId: string;
   scoringPeriodId: number;
   executionType: "EXECUTE" | "CANCEL";
@@ -174,12 +178,19 @@ export async function postEspnLineupTransaction(
   );
 }
 
-// WAIVER-type, ADD (+ optional DROP) — may come back isPending: true (a
-// genuine waiver claim, processed on the league's scheduled day, days
-// later) rather than executing immediately (an uncontested free-agent
-// pickup). bidAmount stays null — this project's only confirmed case is a
-// non-FAAB (rotating priority) league; a FAAB league would need a real bid
-// amount here, not modeled.
+// WAIVER-type, ADD (+ optional DROP) — for a player ESPN's own
+// kona_player_info response marks status:"WAIVERS" (genuinely restricted
+// by the league's waiver rules right now). Comes back isPending: true,
+// processed on the league's scheduled day, days later.
+//
+// Previously this doc comment claimed an uncontested free-agent pickup
+// also goes through this same WAIVER type, just executing instantly
+// instead of pending — that was never actually confirmed, and a real
+// captured request proved it wrong (ESPN rejected it: "Joe Burrow is not
+// on waivers"). See postEspnFreeAgentTransaction below for that case.
+// bidAmount stays null — this project's only confirmed case is a non-FAAB
+// (rotating priority) league; a FAAB league would need a real bid amount
+// here, not modeled.
 export async function postEspnWaiverTransaction(
   leagueId: string,
   seasonYear: number,
@@ -205,6 +216,43 @@ export async function postEspnWaiverTransaction(
       executionType: "EXECUTE",
       items,
       bidAmount: null,
+    },
+    auth
+  );
+}
+
+// FREEAGENT-type, ADD (+ optional DROP) — for a player ESPN's own
+// kona_player_info response marks status:"FREEAGENT" (genuinely
+// uncontested, not restricted by waivers at all). Confirmed against a
+// real captured successful add/drop: executes instantly (isPending:
+// false, status:"EXECUTED"), and critically, no bidAmount key at all —
+// not even null, unlike WAIVER — sending one wasn't tested and isn't
+// copied here on the theory that omitting an untested field is safer
+// than guessing it's harmless.
+export async function postEspnFreeAgentTransaction(
+  leagueId: string,
+  seasonYear: number,
+  teamId: number,
+  scoringPeriodId: number,
+  addEspnPlayerId: number,
+  dropEspnPlayerId: number | null,
+  auth: EspnAuth
+): Promise<EspnTransactionResult> {
+  const items: EspnTransactionItem[] = [{ playerId: addEspnPlayerId, type: "ADD", toTeamId: teamId }];
+  if (dropEspnPlayerId !== null) {
+    items.push({ playerId: dropEspnPlayerId, type: "DROP", fromTeamId: teamId });
+  }
+  return postEspnTransaction(
+    leagueId,
+    seasonYear,
+    {
+      isLeagueManager: false,
+      teamId,
+      type: "FREEAGENT",
+      memberId: auth.swid,
+      scoringPeriodId,
+      executionType: "EXECUTE",
+      items,
     },
     auth
   );

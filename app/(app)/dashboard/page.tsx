@@ -66,6 +66,10 @@ interface EspnFreeAgent {
   team: string | null;
   injuryStatus: string | null;
   percentOwned: number;
+  // ESPN's own kona_player_info status — see lib/espn/freeAgents.ts's
+  // identical field. Passed straight through on Add so the API route
+  // knows which of two genuinely different ESPN transaction types to send.
+  status: string;
 }
 
 // Same slot-id space as SINGLE_POSITION_LINEUP_SLOTS-equivalent above, plus
@@ -408,7 +412,11 @@ function DashboardContent() {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ addEspnPlayerId: freeAgent.espnPlayerId, dropEspnPlayerId: dropPlayer?.espnPlayerId ?? null }),
+        body: JSON.stringify({
+          addEspnPlayerId: freeAgent.espnPlayerId,
+          addStatus: freeAgent.status,
+          dropEspnPlayerId: dropPlayer?.espnPlayerId ?? null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
