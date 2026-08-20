@@ -59,6 +59,17 @@ export interface EspnFreeAgent {
   team: string | null;
   injuryStatus: string | null;
   percentOwned: number;
+  // Confirmed via a real captured kona_player_info response (top-level
+  // `status` on each entry, not nested under `.player`) — a genuinely
+  // uncontested player, and a player actually restricted by the league's
+  // waiver rules, are two different ESPN player statuses that need two
+  // different transaction `type`s to add (see lib/espn/write.ts's
+  // postEspnFreeAgentTransaction vs postEspnWaiverTransaction). Every
+  // value seen in the wild so far is "FREEAGENT" or "WAIVERS"; kept as a
+  // plain string rather than a narrowed union since a third status
+  // appearing and silently falling through `=== "FREEAGENT"` checks is a
+  // safer failure mode than a type error hiding a real one ESPN sends.
+  status: string;
 }
 
 // kona_player_info's response shape — a completely different top-level
@@ -68,6 +79,7 @@ export interface EspnFreeAgent {
 interface EspnFreeAgentResponse {
   players: Array<{
     onTeamId: number;
+    status: string;
     player: {
       id: number;
       fullName: string;
@@ -112,14 +124,15 @@ export async function getEspnFreeAgents(
     .filter((p) => p.onTeamId === 0)
     .map((p) => {
       const player = p.player;
-      const status = player.injuryStatus;
+      const injuryStatus = player.injuryStatus;
       return {
         espnPlayerId: player.id,
         name: player.fullName,
         position: POSITION_MAP[player.defaultPositionId] ?? `POS_${player.defaultPositionId}`,
         team: proTeamIdToAbbr(player.proTeamId),
-        injuryStatus: status && status !== "ACTIVE" ? status : null,
+        injuryStatus: injuryStatus && injuryStatus !== "ACTIVE" ? injuryStatus : null,
         percentOwned: player.ownership?.percentOwned ?? 0,
+        status: p.status,
       };
     });
 }

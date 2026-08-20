@@ -4,7 +4,7 @@ import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { getEspnTeamRosterDetailed } from "@/lib/espn/client";
-import { postEspnWaiverTransaction } from "@/lib/espn/write";
+import { postEspnWaiverTransaction, postEspnFreeAgentTransaction } from "@/lib/espn/write";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 
 // Executes a real ESPN waiver ADD (optionally paired with a DROP) from the
@@ -16,6 +16,17 @@ import { logEspnAction } from "@/lib/audit/logEspnAction";
 // risk note), not just a variant of the same action.
 interface WaiverClaimRequest {
   addEspnPlayerId: number;
+  // ESPN's own kona_player_info status for the player being added
+  // ("FREEAGENT" or "WAIVERS") — the client already has this from the
+  // free-agent browse it fetched (see lib/espn/freeAgents.ts's
+  // EspnFreeAgent.status), and it determines which of two genuinely
+  // different ESPN transaction types this needs (see lib/espn/write.ts's
+  // postEspnFreeAgentTransaction vs postEspnWaiverTransaction — confirmed
+  // via a real captured rejection, "Joe Burrow is not on waivers", when
+  // the wrong one was sent for an uncontested player). Not re-derived
+  // server-side: doing so would need this route to know the player's
+  // position to re-fetch the free-agent pool, which it isn't given today.
+  addStatus: string;
   dropEspnPlayerId?: number | null;
 }
 
@@ -23,6 +34,7 @@ function isWaiverClaimRequest(body: unknown): body is WaiverClaimRequest {
   if (typeof body !== "object" || body === null) return false;
   const b = body as Record<string, unknown>;
   if (typeof b.addEspnPlayerId !== "number") return false;
+  if (typeof b.addStatus !== "string") return false;
   return b.dropEspnPlayerId === undefined || b.dropEspnPlayerId === null || typeof b.dropEspnPlayerId === "number";
 }
 
@@ -76,9 +88,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     const action = dropEspnPlayerId !== null ? "waiver_add_drop" : "waiver_add";
-    const items = { addEspnPlayerId: body.addEspnPlayerId, dropEspnPlayerId };
+    const items = { addEspnPlayerId: body.addEspnPlayerId, addStatus: body.addStatus, dropEspnPlayerId };
     try {
-      const result = await postEspnWaiverTransaction(
+      const sendClaim = body.addStatus === "FREEAGENT" ? postEspnFreeAgentTransaction : postEspnWaiverTransaction;
+      const result = await sendClaim(
         league.espn_league_id,
         seasonYear,
         league.espn_team_id,

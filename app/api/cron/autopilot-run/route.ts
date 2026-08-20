@@ -3,7 +3,12 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { getEspnTeamRosterDetailed } from "@/lib/espn/client";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
-import { postEspnLineupTransaction, postEspnWaiverTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
+import {
+  postEspnLineupTransaction,
+  postEspnWaiverTransaction,
+  postEspnFreeAgentTransaction,
+  type EspnLineupMoveItem,
+} from "@/lib/espn/write";
 import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
@@ -15,12 +20,6 @@ import { computeWaiverDecisions, type FreeAgentCandidate } from "@/lib/autopilot
 // client.ts and FREE_AGENT_POSITIONS in the dashboard — FLEX (23)
 // deliberately excluded, same reasoning as lineupDecisions.ts: no
 // cross-position legality decoded here.
-// Flip to true once a real successful free-agent-add request has been
-// captured and lib/espn/write.ts's postEspnWaiverTransaction is confirmed
-// correct for a player who isn't actually on waivers (see the comment
-// where this is checked below for the real rejection that caused this).
-const WAIVER_AUTO_EXECUTE_ENABLED = false;
-
 const WAIVER_CHECK_POSITIONS: Array<{ slotId: number; label: string }> = [
   { slotId: 0, label: "QB" },
   { slotId: 2, label: "RB" },
@@ -247,6 +246,7 @@ export async function GET(req: Request) {
             sleeperPlayerId:
               fa.position === "D/ST" ? (fa.team ?? null) : fa.team ? lookupByNameTeam(freeAgentNameTeamIndex, fa.name, fa.team) : null,
             position: fa.position,
+            status: fa.status,
           }))
         );
       }
@@ -264,22 +264,11 @@ export async function GET(req: Request) {
       let waiversExecuted = 0;
       for (const decision of waiverDecisions) {
         const isFaab = detailed.settings.waiverType === "faab";
-        if (isFaab || !WAIVER_AUTO_EXECUTE_ENABLED) {
-          // Two independent reasons a claim stays advisory-only right now:
-          //  - FAAB: no real FAAB claim request has ever been captured/
-          //    confirmed here (see lib/espn/write.ts's
-          //    postEspnWaiverTransaction comment) — guessing a bid amount
-          //    to spend a real budget is the wrong place to break this
-          //    project's real-capture-only rule.
-          //  - Every league (FAAB or not): a real dry run against this
-          //    league hit "Joe Burrow is not on waivers" — ESPN's
-          //    getEspnFreeAgents pool mixes two different player statuses
-          //    (filterStatus: FREEAGENT and WAIVERS) but only the WAIVERS
-          //    shape has ever been captured/confirmed; a true free agent
-          //    needs a different, currently-unconfirmed transaction shape.
-          //    WAIVER_AUTO_EXECUTE_ENABLED stays false until a real
-          //    successful free-agent-add request has been captured, same
-          //    discipline as the FAAB case.
+        if (isFaab) {
+          // No real FAAB claim request has ever been captured/confirmed
+          // here (see lib/espn/write.ts's postEspnWaiverTransaction
+          // comment) — guessing a bid amount to spend a real budget is the
+          // wrong place to break this project's real-capture-only rule.
           await logEspnAction({
             userId: league.user_id,
             actor: "autopilot",
@@ -289,16 +278,18 @@ export async function GET(req: Request) {
             action: "autopilot_waiver_advisory",
             requestPayload: { ...decision },
             resultStatus: "success",
-            responsePayload: {
-              note: isFaab
-                ? "FAAB league — no bid amount modeled, needs manual review."
-                : "Waiver auto-execution is paused pending a confirmed free-agent-add request shape — needs manual review.",
-            },
+            responsePayload: { note: "FAAB league — no bid amount modeled, needs manual review." },
           });
           continue;
         }
         try {
-          const result = await postEspnWaiverTransaction(
+          // Confirmed via two different real captures: a genuinely
+          // uncontested player (status "FREEAGENT") and one actually
+          // restricted by waivers (status "WAIVERS") need two different
+          // transaction types — see lib/espn/write.ts's
+          // postEspnFreeAgentTransaction vs postEspnWaiverTransaction.
+          const sendClaim = decision.addStatus === "FREEAGENT" ? postEspnFreeAgentTransaction : postEspnWaiverTransaction;
+          const result = await sendClaim(
             league.espn_league_id,
             Number(league.season),
             league.espn_team_id,
@@ -309,7 +300,9 @@ export async function GET(req: Request) {
           );
           // Unlike a ROSTER swap, a WAIVER claim going pending is the
           // normal, expected outcome (a genuine queued claim processed on
-          // the league's scheduled day) — not an error condition.
+          // the league's scheduled day) — not an error condition. A
+          // FREEAGENT claim is confirmed to always execute instantly, so
+          // this success branch covers both cases correctly either way.
           await logEspnAction({
             userId: league.user_id,
             actor: "autopilot",
