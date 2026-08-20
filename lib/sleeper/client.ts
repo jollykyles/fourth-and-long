@@ -57,6 +57,7 @@ export interface SleeperPlayer {
   injury_status: string | null;
   fantasy_positions: string[] | null;
   active: boolean;
+  search_rank: number | null;
 }
 
 export function getNflState() {

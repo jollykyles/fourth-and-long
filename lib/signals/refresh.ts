@@ -3,6 +3,7 @@ import { fetchWeeklyInjuries, type PracticeStatus, type GameStatus } from "@/lib
 import { matchSignalsToSleeperIds } from "@/lib/signals/match-player";
 import { fetchSeasonSnapCounts, trailingSnapShareAverage, type SnapCountSignal } from "@/lib/signals/nflverse";
 import { computeSignalHash } from "@/lib/signals/hash";
+import { diffSignalEvents, writeSignalEvents, type SignalSnapshot } from "@/lib/signals/playerSignalEvents";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 type SeasonType = "PRE" | "REG" | "PST";
@@ -103,11 +104,16 @@ export async function refreshWeeklySignals(params: {
 
   const { data: existingRows } = await admin
     .from("player_weekly_signals")
-    .select("sleeper_player_id, practice_wed, practice_thu, practice_fri")
+    .select("sleeper_player_id, practice_wed, practice_thu, practice_fri, game_status, snap_pct, snap_pct_prev_avg")
     .eq("season", season)
     .eq("season_type", params.seasonType)
     .eq("week", params.week);
   const existingByPlayer = new Map((existingRows ?? []).map((r) => [r.sleeper_player_id, r]));
+
+  // Populated alongside `rows` below — one player's diffSignalEvents call
+  // per iteration, flattened here rather than a second pass over
+  // matchedResults, since both need the exact same existing/merged values.
+  const signalEvents: ReturnType<typeof diffSignalEvents> = [];
 
   const rows = matchedResults.map(({ signal, sleeperPlayerId }) => {
     const existing = existingByPlayer.get(sleeperPlayerId);
@@ -129,6 +135,32 @@ export async function refreshWeeklySignals(params: {
       snapPct,
       snapPctPrevAvg,
     });
+
+    if (existing) {
+      const previousSnapshot: SignalSnapshot = {
+        practiceWed: existing.practice_wed as PracticeStatus,
+        practiceThu: existing.practice_thu as PracticeStatus,
+        practiceFri: existing.practice_fri as PracticeStatus,
+        gameStatus: existing.game_status as GameStatus,
+        snapPct: existing.snap_pct,
+        snapPctPrevAvg: existing.snap_pct_prev_avg,
+      };
+      const currentSnapshot: SignalSnapshot = {
+        practiceWed: merged.practice_wed,
+        practiceThu: merged.practice_thu,
+        practiceFri: merged.practice_fri,
+        gameStatus: signal.gameStatus as GameStatus,
+        snapPct,
+        snapPctPrevAvg,
+      };
+      signalEvents.push(
+        ...diffSignalEvents(
+          { sleeperPlayerId, season, seasonType: params.seasonType, week: params.week },
+          previousSnapshot,
+          currentSnapshot
+        )
+      );
+    }
 
     return {
       sleeper_player_id: sleeperPlayerId,
@@ -153,6 +185,7 @@ export async function refreshWeeklySignals(params: {
     if (upsertErr) throw new Error(`Couldn't write signals: ${upsertErr.message}`);
     written = count ?? rows.length;
   }
+  await writeSignalEvents(signalEvents);
 
   return {
     candidatesFromSportradar: injuries.length,

@@ -25,7 +25,7 @@ export async function GET(req: Request) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const board = (data ?? []).map((r) => {
+  const entries = (data ?? []).map((r) => {
     const player = Array.isArray(r.players) ? r.players[0] : r.players;
     return {
       sleeperPlayerId: r.sleeper_player_id,
@@ -38,6 +38,28 @@ export async function GET(req: Request) {
       reasoningMarkdown: r.reasoning_markdown,
     };
   });
+
+  // `position` sorts alphabetically (QB, RB, TE, WR), which put every QB —
+  // including deep-bench backups with one gaudy garbage-time preseason
+  // series — ahead of every real skill-position player once a consumer
+  // just takes the top N. Interleave round-robin in standard single-QB PPR
+  // draft priority (RB/WR are the premium early positions; QB/TE wait)
+  // instead of returning the raw alphabetical-then-rank order.
+  const POSITION_PRIORITY = ["RB", "WR", "TE", "QB"];
+  const byPosition = new Map<string, typeof entries>();
+  for (const e of entries) {
+    const list = byPosition.get(e.position) ?? [];
+    list.push(e);
+    byPosition.set(e.position, list);
+  }
+  const board: typeof entries = [];
+  const maxLen = Math.max(0, ...POSITION_PRIORITY.map((p) => byPosition.get(p)?.length ?? 0));
+  for (let i = 0; i < maxLen; i++) {
+    for (const pos of POSITION_PRIORITY) {
+      const entry = byPosition.get(pos)?.[i];
+      if (entry) board.push(entry);
+    }
+  }
 
   return NextResponse.json({ board, season });
 }
