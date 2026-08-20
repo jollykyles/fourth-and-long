@@ -31,7 +31,7 @@ export async function GET(req: Request) {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("leagues")
-    .select("id, platform, league_name, season, is_active, created_at, espn_league_id, espn_team_id")
+    .select("id, platform, league_name, season, is_active, created_at, espn_league_id, espn_team_id, autopilot_enabled")
     .eq("user_id", authed.userId)
     .order("created_at", { ascending: false });
 

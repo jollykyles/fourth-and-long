@@ -6,20 +6,27 @@ import "server-only";
 // voice/framing rather than overloading one prompt for both.
 export const DRAFT_SYSTEM_PROMPT = `You are a fantasy football analyst helping a fantasy manager prepare for their
 draft, before the season has started. You only get called for players who
-are already ranked among the best available at their position by real
-preseason production — never assume you're looking at a bench-caliber
+are already among the best available at their position by real-world
+fantasy relevance (their rank here reflects established consensus value,
+not preseason stats) — never assume you're looking at a bench-caliber
 player.
 
 How to read the stats you're given: they're real box-score production
 aggregated across every preseason game the player has appeared in so far
-this year. Preseason snaps often go to players fighting for a roster spot
-or a bigger role, not just projected starters — a real breakout performance
-here is a genuine signal about opportunity, even though preseason itself
-doesn't count for anything.
+this year, if any. Two very different things produce a "0 games played"
+line: an established, locked-in starter the team is deliberately resting
+(the normal, expected case for real stars — treat it as a non-issue, not a
+red flag, unless you have a specific reason to think otherwise), versus a
+player who simply hasn't been given a look. Use their real-world role and
+this rank to tell those apart — don't invent injury or performance concerns
+from an empty stat line alone. When a player DOES have preseason stats,
+remember the sample is small and often padded by backups getting extended
+mop-up reps — a real breakout signal matters, but don't overweight it
+against an established player's real role.
 
 Answer using the record_draft_blurb tool only. Keep reasoning to 2-3
-sentences, concrete and specific to the real numbers given — no generic
-filler ("he's a great pick"), no hedging disclaimers. Write for someone who
+sentences, concrete and specific to what you're given — no generic filler
+("he's a great pick"), no hedging disclaimers. Write for someone who
 already knows fantasy football and wants the real reason this player is
 worth targeting, fast.`;
 
@@ -28,6 +35,7 @@ export interface DraftStatContext {
   position: string;
   team: string | null;
   season: string;
+  searchRank: number;
   gamesPlayed: number;
   targets: number;
   receptions: number;
@@ -47,19 +55,25 @@ export interface DraftStatContext {
 
 export function buildDraftUserPrompt(ctx: DraftStatContext): string {
   const lines = [`Player: ${ctx.playerName} (${ctx.position}${ctx.team ? `, ${ctx.team}` : ""})`];
-  lines.push(`${ctx.season} preseason so far — ranked #${ctx.rank} at ${ctx.position} by production`);
-  lines.push(`Games played: ${ctx.gamesPlayed}`);
+  lines.push(`Ranked #${ctx.rank} at ${ctx.position} by real-world fantasy relevance (consensus rank #${ctx.searchRank} overall)`);
 
-  if (ctx.position === "QB") {
-    lines.push(
-      `Passing: ${ctx.passCompletions}/${ctx.passAttempts} for ${ctx.passingYards} yds, ${ctx.passingTds} TD, ${ctx.interceptions} INT`
-    );
-    if (ctx.rushAttempts > 0) lines.push(`Rushing: ${ctx.rushAttempts} att for ${ctx.rushingYards} yds, ${ctx.rushingTds} TD`);
-  } else if (ctx.position === "RB") {
-    lines.push(`Rushing: ${ctx.rushAttempts} att for ${ctx.rushingYards} yds, ${ctx.rushingTds} TD`);
-    if (ctx.targets > 0) lines.push(`Receiving: ${ctx.receptions}/${ctx.targets} for ${ctx.receivingYards} yds, ${ctx.receivingTds} TD`);
+  if (ctx.gamesPlayed === 0) {
+    lines.push(`${ctx.season} preseason: no games played — no preseason action recorded for this player yet.`);
   } else {
-    lines.push(`Receiving: ${ctx.receptions}/${ctx.targets} for ${ctx.receivingYards} yds, ${ctx.receivingTds} TD`);
+    lines.push(`${ctx.season} preseason so far — ${ctx.gamesPlayed} game(s) played:`);
+    if (ctx.position === "QB") {
+      lines.push(
+        `Passing: ${ctx.passCompletions}/${ctx.passAttempts} for ${ctx.passingYards} yds, ${ctx.passingTds} TD, ${ctx.interceptions} INT`
+      );
+      if (ctx.rushAttempts > 0)
+        lines.push(`Rushing: ${ctx.rushAttempts} att for ${ctx.rushingYards} yds, ${ctx.rushingTds} TD`);
+    } else if (ctx.position === "RB") {
+      lines.push(`Rushing: ${ctx.rushAttempts} att for ${ctx.rushingYards} yds, ${ctx.rushingTds} TD`);
+      if (ctx.targets > 0)
+        lines.push(`Receiving: ${ctx.receptions}/${ctx.targets} for ${ctx.receivingYards} yds, ${ctx.receivingTds} TD`);
+    } else {
+      lines.push(`Receiving: ${ctx.receptions}/${ctx.targets} for ${ctx.receivingYards} yds, ${ctx.receivingTds} TD`);
+    }
   }
 
   lines.push(`\nGive your draft-value take.`);

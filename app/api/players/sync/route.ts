@@ -31,6 +31,8 @@ export async function POST(req: Request) {
       nfl_team: p.team,
       injury_status: p.injury_status,
       fantasy_positions: p.fantasy_positions,
+      active: p.active,
+      search_rank: p.search_rank,
       updated_at: new Date().toISOString(),
     }))
     .filter((p) => p.full_name);
