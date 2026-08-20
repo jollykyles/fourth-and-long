@@ -168,6 +168,24 @@ interface LeagueSummary {
   platform: "sleeper" | "espn";
   league_name: string;
   season: string;
+  autopilot_enabled: boolean;
+  // Populated by lib/espn/syncLeagueSettings.ts, at most once every 24h —
+  // null until the first roster load for this league has happened at all.
+  waiver_type: "faab" | "priority" | null;
+  acquisition_budget: number | null;
+  ir_slot_enabled: boolean | null;
+  flex_slot_enabled: boolean | null;
+  settings_synced_at: string | null;
+}
+
+interface AutopilotActivityEntry {
+  id: string;
+  action: string;
+  resultStatus: "success" | "error";
+  reason: string | null;
+  decisionCount: number | null;
+  errorMessage: string | null;
+  createdAt: string;
 }
 
 function useLeagues() {
@@ -262,6 +280,27 @@ function useEntitled() {
   return entitled;
 }
 
+function useAutopilotActivity(leagueId: string | null, enabled: boolean) {
+  const [entries, setEntries] = useState<AutopilotActivityEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId || !enabled) {
+      setEntries(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/autopilot-activity`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setEntries(data.entries);
+      })
+      .catch(() => setError("Couldn't load Auto-Pilot activity."));
+  }, [leagueId, enabled]);
+
+  return { entries, error };
+}
+
 function useDraftBoard(enabled: boolean) {
   const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
   useEffect(() => {
@@ -300,6 +339,10 @@ function DashboardContent() {
   // past seasons render exactly as they always have, untouched.
   const canExecute = activeLeague?.platform === "espn" && !isPastSeason;
   const board = useDraftBoard(canExecute);
+  const { entries: autopilotActivity, error: autopilotActivityError } = useAutopilotActivity(
+    activeLeagueId,
+    !!activeLeague?.autopilot_enabled
+  );
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -517,6 +560,11 @@ function DashboardContent() {
         </div>
       </div>
 
+      {activeLeague && <LeagueSettingsCard league={activeLeague} />}
+      {activeLeague?.autopilot_enabled && (
+        <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
+      )}
+
       {rosterError && <p className="text-sm text-red-600">{rosterError}</p>}
       {swapError && <p className="text-sm text-red-600">{swapError}</p>}
       {!players && !rosterError && <p className="text-sm text-zinc-500">Loading…</p>}
@@ -651,6 +699,84 @@ function DashboardContent() {
         </>
       )}
     </main>
+  );
+}
+
+// Surfaces the Phase 0 league-settings snapshot (lib/espn/syncLeagueSettings.ts)
+// so it's visible to a human, not just an internal decision input — the
+// whole point being "you can see what this product actually knows about
+// your league's rules," not a display of every column that exists. Renders
+// nothing for a Sleeper league or before the first sync has happened (never
+// shows a half-true guess in its place).
+function LeagueSettingsCard({ league }: { league: LeagueSummary }) {
+  if (league.platform !== "espn" || !league.settings_synced_at) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+      <span className="font-medium text-zinc-700 dark:text-zinc-300">League rules:</span>
+      <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">
+        {league.waiver_type === "faab"
+          ? `FAAB waivers${league.acquisition_budget !== null ? ` · $${league.acquisition_budget} budget` : ""}`
+          : "Rotating priority waivers"}
+      </span>
+      {league.ir_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">IR slot</span>}
+      {league.flex_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">FLEX slot</span>}
+      <span className="ml-auto text-zinc-400 dark:text-zinc-500">Synced {formatProcessDate(league.settings_synced_at)}</span>
+    </div>
+  );
+}
+
+const AUTOPILOT_ACTION_LABELS: Record<string, string> = {
+  autopilot_lineup_swap: "⇄ Lineup swap",
+  autopilot_lineup_fill: "＋ Filled empty slot",
+  autopilot_sweep: "✓ Checked lineup",
+};
+
+// Phase 1/2 made this data real (audit_log rows under actor:"autopilot")
+// but nothing surfaced it anywhere — this is that surface. Deliberately
+// reads straight from the audit log rather than a separate "activity"
+// concept: the log IS the activity, and duplicating it into a second
+// representation would just be a second place for the two to drift apart.
+function AutopilotActivitySection({
+  entries,
+  error,
+}: {
+  entries: AutopilotActivityEntry[] | null;
+  error: string | null;
+}) {
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-indigo-200 bg-indigo-50/50 px-4 py-3 dark:border-indigo-900 dark:bg-indigo-950/30">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+        Auto-Pilot activity
+      </h2>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {!entries && !error && <p className="text-sm text-zinc-500">Loading…</p>}
+      {entries && entries.length === 0 && (
+        <p className="text-sm text-zinc-500">
+          Hasn&apos;t run for this league yet — check back after the next scheduled sweep.
+        </p>
+      )}
+      {entries && entries.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {entries.map((entry) => (
+            <li key={entry.id} className="text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className={entry.resultStatus === "error" ? "text-red-600 dark:text-red-400" : "text-zinc-700 dark:text-zinc-300"}>
+                  {AUTOPILOT_ACTION_LABELS[entry.action] ?? entry.action}
+                </span>
+                <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{formatProcessDate(entry.createdAt)}</span>
+              </div>
+              {entry.reason && <p className="mt-0.5 text-xs text-zinc-500">{entry.reason}</p>}
+              {entry.resultStatus === "error" && entry.errorMessage && (
+                <p className="mt-0.5 text-xs text-red-600 dark:text-red-400">{entry.errorMessage}</p>
+              )}
+              {entry.resultStatus === "success" && entry.action === "autopilot_sweep" && !entry.reason && (
+                <p className="mt-0.5 text-xs text-zinc-500">No changes needed.</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
