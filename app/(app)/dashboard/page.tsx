@@ -1,12 +1,18 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
+const CURRENT_SEASON = String(new Date().getFullYear());
+
+// ESPN-only — null for Sleeper (no write path exists for it, believed
+// permanent since Sleeper's public API is read-only for third parties).
 interface RosterPlayer {
   playerId: string;
   sleeperPlayerId: string | null;
+  espnPlayerId: number | null;
+  lineupSlotId: number | null;
   name: string;
   position: string | null;
   team: string | null;
@@ -15,11 +21,141 @@ interface RosterPlayer {
   isCloseCall: boolean;
 }
 
+interface EmptyStarterSlot {
+  lineupSlotId: number;
+  position: string;
+}
+
+interface EspnPendingTransaction {
+  id: string;
+  status: string;
+  processDate: string;
+  items: Array<{ espnPlayerId: number; type: string }>;
+}
+
 interface RosterResponse {
   players: RosterPlayer[];
   signalsSeason: string | null;
   signalsWeek: number | null;
   signalsSeasonType: string | null;
+  scoringPeriodId: number | null;
+  emptyStarterSlots: EmptyStarterSlot[];
+  waiverRank: number | null;
+  pendingTransactions: EspnPendingTransaction[];
+  leagueSize: number | null;
+  isFaabLeague: boolean;
+  positionContention: Record<string, PositionContention>;
+}
+
+// ESPN never exposes what any other team has actually queued on waivers
+// (confirmed directly, every other team's pendingTransactions comes back
+// completely absent from the same response — standard across fantasy
+// platforms, not a gap in what this fetches). This is the honest
+// substitute: every team's current roster IS visible in the same
+// response, so "how many other teams also have zero players at this
+// position" is a real, computable proxy for contention risk.
+interface PositionContention {
+  teamsWithGap: number;
+  teamsWithGapAheadInPriority: number;
+}
+
+interface EspnFreeAgent {
+  espnPlayerId: number;
+  name: string;
+  position: string;
+  team: string | null;
+  injuryStatus: string | null;
+  percentOwned: number;
+}
+
+// Same slot-id space as SINGLE_POSITION_LINEUP_SLOTS-equivalent above, plus
+// FLEX (23) — ESPN's own filter (X-Fantasy-Filter's filterSlotIds) accepts
+// it directly and returns exactly the RB/WR/TE-eligible pool. Mirrors
+// extension/lib/espnParse.ts's identical constant.
+const FREE_AGENT_POSITIONS: Array<{ slotId: number; label: string }> = [
+  { slotId: 0, label: "QB" },
+  { slotId: 2, label: "RB" },
+  { slotId: 4, label: "WR" },
+  { slotId: 6, label: "TE" },
+  { slotId: 23, label: "FLEX" },
+  { slotId: 16, label: "D/ST" },
+  { slotId: 17, label: "K" },
+];
+
+function formatProcessDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+// Matches GET /api/extension/draft-board's board[] entries — that route
+// needs no changes, it already accepts a cookie session (see the
+// implementation plan). Independently mirrored rather than imported from
+// the extension package, matching this codebase's existing convention
+// (POSITION_MAP, BENCH_SLOT_IDS, and name-matching are already duplicated
+// the same way between extension/ and the main app).
+interface DraftBoardEntry {
+  sleeperPlayerId: string;
+  name: string;
+  team: string | null;
+  position: string;
+  rank: number;
+  verdict: string;
+}
+
+// ESPN's lineup slot IDs: anything >= 20 is bench/IR, not a starting slot.
+// Mirrors lib/espn/client.ts's identical (unexported) constant.
+const BENCH_SLOT_IDS = new Set([20, 21]);
+
+type LineupRequest =
+  | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
+  | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number };
+
+interface BoardLookup {
+  bySleeperId: Map<string, DraftBoardEntry>;
+  byPosition: Map<string, DraftBoardEntry[]>;
+}
+
+interface Suggestion {
+  name: string;
+  rank: number;
+  benchPlayer: RosterPlayer;
+}
+
+// Same-position-only, bench-sourced-only — mirrors extension/components/
+// sidebar/SyncedRosterPlan.tsx's findSuggestion, deliberately narrowed for
+// this phase: never a free-agent/"board" suggestion (no execute path
+// exists for that here yet), and never a cross-position FLEX suggestion
+// (ESPN's real FLEX/slot-legality rules aren't decoded here — same
+// conservative scoping as the extension's version).
+function findSuggestion(position: string | null, currentSleeperPlayerId: string | null, lookup: BoardLookup, bench: RosterPlayer[]): Suggestion | null {
+  if (!position) return null;
+  const currentRank = currentSleeperPlayerId ? lookup.bySleeperId.get(currentSleeperPlayerId)?.rank : undefined;
+
+  const benchOption = bench
+    .filter((b) => b.position === position && b.sleeperPlayerId)
+    .map((b) => ({ player: b, entry: lookup.bySleeperId.get(b.sleeperPlayerId!) }))
+    .filter((b): b is { player: RosterPlayer; entry: DraftBoardEntry } => !!b.entry)
+    .sort((a, b) => a.entry.rank - b.entry.rank)[0];
+
+  if (benchOption && (currentRank === undefined || benchOption.entry.rank < currentRank)) {
+    return { name: benchOption.player.name, rank: benchOption.entry.rank, benchPlayer: benchOption.player };
+  }
+  return null;
+}
+
+// A claim that succeeds in a rotating-priority (non-FAAB) league typically
+// sends you to the back of the waiver order — standard ESPN
+// "WAIVERS_TRADITIONAL" behavior, confirmed via acquisitionSettings, though
+// the exact before/after rank transition itself hasn't been directly
+// captured, so this is phrased as "typically" rather than asserted as
+// verified fact. Mirrors extension/components/sidebar/FreeAgentBrowser.tsx's
+// identical function exactly (same thresholds, same phrasing).
+function priorityCaution(percentOwned: number, waiverRank: number | null, leagueSize: number | null, isFaabLeague: boolean): string | null {
+  if (isFaabLeague || waiverRank === null || leagueSize === null) return null;
+  const isTopPriority = waiverRank <= Math.ceil(leagueSize / 3);
+  if (!isTopPriority || percentOwned >= 20) return null;
+  return `You're waiver priority #${waiverRank} of ${leagueSize} — a successful claim typically sends you to the back of the order. This player's only owned in ${percentOwned.toFixed(0)}% of leagues, so make sure they're worth spending it on.`;
 }
 
 interface Recommendation {
@@ -39,7 +175,7 @@ function useLeagues() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/leagues")
+    fetch("/api/leagues", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (data.error) setError(data.error);
@@ -55,23 +191,91 @@ function useRoster(leagueId: string | null) {
   const [roster, setRoster] = useState<RosterResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!leagueId) return;
-    setRoster(null);
-    setError(null);
-    fetch(`/api/leagues/${leagueId}/roster`)
+  function load(id: string, resetFirst: boolean) {
+    if (resetFirst) {
+      setRoster(null);
+      setError(null);
+    }
+    // no-store — this reflects live, rapidly-changing ESPN state (pending
+    // waivers can appear/disappear within seconds of a write elsewhere on
+    // this same page); a stale cached response here is exactly the "shows
+    // wrong until a manual page refresh" bug class this is guarding against.
+    fetch(`/api/leagues/${id}/roster`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (data.error) setError(data.error);
         else setRoster(data);
       })
       .catch(() => setError("Couldn't load your roster."));
+  }
+
+  useEffect(() => {
+    if (!leagueId) return;
+    load(leagueId, true);
   }, [leagueId]);
 
-  return { roster, error };
+  // Re-fetches without clearing current state first — used after a
+  // successful, non-pending waiver add. Unlike a lineup swap (existing
+  // player, known before/after slot ids — see applyLineupItems below), a
+  // newly added free agent has no existing entry to update in place, and
+  // its landing slot isn't reliably known from the transaction response
+  // alone. A full re-fetch is simpler and just as correct as trying to
+  // hand-construct the new roster entry locally.
+  function refetch() {
+    if (leagueId) load(leagueId, false);
+  }
+
+  // Optimistic post-write update, mirrors the extension's useEspnRoster.
+  // applyLineupSwap. Unlike the extension (which reloads the actual ESPN
+  // tab, since THAT UI has no idea our write happened), this dashboard is
+  // the only UI showing this data — applying the transaction response's
+  // own per-player toLineupSlotId locally is enough, no reload needed.
+  function applyLineupItems(items: Array<{ playerId: number; toLineupSlotId: number }>) {
+    setRoster((prev) => {
+      if (!prev) return prev;
+      const updateMap = new Map(items.map((i) => [i.playerId, i.toLineupSlotId]));
+      return {
+        ...prev,
+        players: prev.players.map((p) => {
+          const newSlotId = p.espnPlayerId !== null ? updateMap.get(p.espnPlayerId) : undefined;
+          if (newSlotId === undefined) return p;
+          return { ...p, lineupSlotId: newSlotId, isStarter: !BENCH_SLOT_IDS.has(newSlotId) };
+        }),
+        emptyStarterSlots: prev.emptyStarterSlots.filter(
+          (slot) => !items.some((i) => i.toLineupSlotId === slot.lineupSlotId)
+        ),
+      };
+    });
+  }
+
+  return { roster, error, applyLineupItems, refetch };
+}
+
+function useEntitled() {
+  const [entitled, setEntitled] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch("/api/subscriptions/autopilot-status", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => setEntitled(!!data.entitled))
+      .catch(() => setEntitled(false));
+  }, []);
+  return entitled;
+}
+
+function useDraftBoard(enabled: boolean) {
+  const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    fetch(`/api/extension/draft-board?season=${CURRENT_SEASON}`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => setBoard(data.board ?? []))
+      .catch(() => setBoard([]));
+  }, [enabled]);
+  return board;
 }
 
 function DashboardContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const preferredLeagueId = searchParams.get("leagueId");
 
@@ -84,8 +288,149 @@ function DashboardContent() {
     setActiveLeagueId(preferred ? preferred.id : leagues[0].id);
   }, [leagues, preferredLeagueId]);
 
-  const { roster, error: rosterError } = useRoster(activeLeagueId);
+  const { roster, error: rosterError, applyLineupItems, refetch } = useRoster(activeLeagueId);
   const activeLeague = leagues?.find((l) => l.id === activeLeagueId) ?? null;
+  const entitled = useEntitled();
+
+  const currentYear = new Date().getFullYear();
+  const isPastSeason = activeLeague ? Number(activeLeague.season) !== currentYear : false;
+  // Swap/fill only makes sense for a live ESPN season — a closed past
+  // season can't accept a transaction, and Sleeper has no write path here
+  // (its public API is read-only for third parties). Sleeper leagues and
+  // past seasons render exactly as they always have, untouched.
+  const canExecute = activeLeague?.platform === "espn" && !isPastSeason;
+  const board = useDraftBoard(canExecute);
+
+  // Tracks every espnPlayerId a transaction touches (both sides of a swap,
+  // not just the one clicked) so every affected row's phase stays in sync
+  // — mirrors the extension's SyncedRosterPlan.tsx exactly, same reasoning
+  // (React batches the state update from applyLineupItems together with
+  // this one, so a single tracked id would go unmatched the instant a
+  // player's row moved to a different section's array).
+  const [action, setAction] = useState<{ ids: number[]; phase: "busy" | "success" } | null>(null);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  // Names for players not yet on the roster (a just-submitted add's target
+  // isn't in roster.players until it actually lands) — populated only from
+  // free agents this session has clicked Add on. A pending claim from
+  // before this session, or made directly on ESPN, falls back to a numeric
+  // label rather than a whole second free-agent-by-id lookup path — a real
+  // gap kept small on purpose, mirrors SyncedRosterPlan.tsx's identical
+  // choice.
+  const [knownNames, setKnownNames] = useState<Map<number, string>>(new Map());
+  const [freeAgentPositionSlotId, setFreeAgentPositionSlotId] = useState<number | null>(null);
+  const [freeAgents, setFreeAgents] = useState<EspnFreeAgent[] | null>(null);
+  const [freeAgentsError, setFreeAgentsError] = useState<string | null>(null);
+  const freeAgentsRef = useRef<HTMLDivElement>(null);
+
+  function phaseFor(espnPlayerId: number | null): "idle" | "busy" | "success" {
+    if (espnPlayerId === null) return "idle";
+    return action?.ids.includes(espnPlayerId) ? action.phase : "idle";
+  }
+
+  async function executeLineupMove(request: LineupRequest, involvedIds: number[]) {
+    if (!entitled) {
+      router.push("/extension/upgrade");
+      return;
+    }
+    setSwapError(null);
+    setAction({ ids: involvedIds, phase: "busy" });
+    try {
+      const res = await fetch(`/api/leagues/${activeLeagueId}/lineup`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+      setAction({ ids: involvedIds, phase: "success" });
+      applyLineupItems(data.items);
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : "Something went wrong.");
+      setAction(null);
+    }
+  }
+
+  async function executeWaiverClaim(freeAgent: EspnFreeAgent, dropPlayer: RosterPlayer | null) {
+    if (!entitled) {
+      router.push("/extension/upgrade");
+      return;
+    }
+    setSwapError(null);
+    setKnownNames((prev) => new Map(prev).set(freeAgent.espnPlayerId, freeAgent.name));
+    const involvedIds = [freeAgent.espnPlayerId, ...(dropPlayer?.espnPlayerId !== null && dropPlayer?.espnPlayerId !== undefined ? [dropPlayer.espnPlayerId] : [])];
+    setAction({ ids: involvedIds, phase: "busy" });
+    try {
+      const res = await fetch(`/api/leagues/${activeLeagueId}/waiver-claim`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addEspnPlayerId: freeAgent.espnPlayerId, dropEspnPlayerId: dropPlayer?.espnPlayerId ?? null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+      setAction({ ids: involvedIds, phase: "success" });
+      // A PENDING result hasn't actually changed the roster yet (a queued
+      // waiver claim, sometimes processed days later) — refetching would
+      // just show the exact same team, easy to misread as "it didn't
+      // work." Matches SyncedRosterPlan.tsx's identical handling.
+      if (!data.isPending) refetch();
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : "Something went wrong.");
+      setAction(null);
+    }
+  }
+
+  // Owns the fetch itself (rather than FreeAgentsSection reacting to a
+  // "preselected position" prop via its own effect) so both this
+  // component's position-picker buttons AND the "zero players at this
+  // position" callout's jump-to-free-agents action can trigger the exact
+  // same click-driven fetch, with nothing watching a prop for changes.
+  function selectFreeAgentPosition(slotId: number) {
+    setFreeAgentPositionSlotId(slotId);
+    setFreeAgents(null);
+    setFreeAgentsError(null);
+    if (!activeLeagueId) return;
+    fetch(`/api/leagues/${activeLeagueId}/free-agents?position=${slotId}&scoringPeriodId=${roster?.scoringPeriodId ?? 0}`, {
+      cache: "no-store",
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setFreeAgentsError(data.error);
+        else setFreeAgents(data.players);
+      })
+      .catch(() => setFreeAgentsError("Couldn't load free agents."));
+  }
+
+  async function executeCancelClaim(transactionId: string, involvedIds: number[]) {
+    if (!entitled) {
+      router.push("/extension/upgrade");
+      return;
+    }
+    setSwapError(null);
+    setAction({ ids: involvedIds, phase: "busy" });
+    try {
+      const res = await fetch(`/api/leagues/${activeLeagueId}/waiver-cancel`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+      setAction({ ids: involvedIds, phase: "success" });
+      refetch();
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : "Something went wrong.");
+      setAction(null);
+    }
+  }
+
+  function jumpToFreeAgents(positionLabel: string) {
+    const slot = FREE_AGENT_POSITIONS.find((p) => p.label === positionLabel);
+    if (slot) selectFreeAgentPosition(slot.slotId);
+    freeAgentsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   if (leaguesError) {
     return <main className="mx-auto max-w-xl px-6 py-16 text-center text-red-600">{leaguesError}</main>;
@@ -105,8 +450,37 @@ function DashboardContent() {
   const players = roster?.players ?? null;
   const starters = players?.filter((p) => p.isStarter) ?? [];
   const bench = players?.filter((p) => !p.isStarter) ?? [];
-  const currentYear = new Date().getFullYear();
-  const isPastSeason = activeLeague ? Number(activeLeague.season) !== currentYear : false;
+  const emptyStarterSlots = roster?.emptyStarterSlots ?? [];
+
+  const lookup: BoardLookup = { bySleeperId: new Map(), byPosition: new Map() };
+  if (board) {
+    for (const e of board) {
+      lookup.bySleeperId.set(e.sleeperPlayerId, e);
+      const list = lookup.byPosition.get(e.position) ?? [];
+      list.push(e);
+      lookup.byPosition.set(e.position, list);
+    }
+  }
+
+  function resolvePlayerName(espnPlayerId: number): string {
+    return players?.find((p) => p.espnPlayerId === espnPlayerId)?.name ?? knownNames.get(espnPlayerId) ?? `Player #${espnPlayerId}`;
+  }
+
+  // Cross-referenced into FreeAgentsSection so a player already claimed
+  // doesn't show a live "Add" button — ESPN's free-agent pool itself
+  // doesn't remove a player just because a claim is pending against them
+  // (onTeamId stays 0 until the claim actually processes).
+  const pendingAddIds = new Set(
+    (roster?.pendingTransactions ?? []).flatMap((t) => t.items.filter((i) => i.type === "ADD").map((i) => i.espnPlayerId))
+  );
+
+  // The literal gap that prompted this feature: an empty starter slot
+  // where the bench ALSO has zero players of that position, meaning
+  // there's genuinely nothing rostered that could fill it — distinct from
+  // (and louder than) an empty slot that could already be filled from the
+  // bench, which the ordinary Empty Slots row + suggestion/picker already
+  // covers below.
+  const zeroPositionGaps = canExecute ? emptyStarterSlots.filter((slot) => bench.every((p) => p.position !== slot.position)) : [];
 
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
@@ -144,7 +518,29 @@ function DashboardContent() {
       </div>
 
       {rosterError && <p className="text-sm text-red-600">{rosterError}</p>}
+      {swapError && <p className="text-sm text-red-600">{swapError}</p>}
       {!players && !rosterError && <p className="text-sm text-zinc-500">Loading…</p>}
+
+      {zeroPositionGaps.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-md border-2 border-red-300 bg-red-50 px-4 py-3 dark:border-red-800 dark:bg-red-950">
+          {zeroPositionGaps.map((slot, i) => {
+            const contention = roster?.positionContention[slot.position];
+            return (
+              <p key={i} className="text-sm font-medium text-red-800 dark:text-red-300">
+                ⚠ You have zero {slot.position}s on your roster — that empty starter slot can&apos;t be filled from
+                your bench.{" "}
+                {contention &&
+                  (contention.teamsWithGap === 0
+                    ? "No other team is short here either — likely an easy, uncontested pickup. "
+                    : `${contention.teamsWithGap} other team${contention.teamsWithGap === 1 ? " is" : "s are"} also short at ${slot.position}. `)}
+                <button onClick={() => jumpToFreeAgents(slot.position)} className="underline">
+                  Browse free agents →
+                </button>
+              </p>
+            );
+          })}
+        </div>
+      )}
 
       {players && (
         <>
@@ -154,7 +550,68 @@ function DashboardContent() {
             season={roster?.signalsSeason ?? null}
             seasonType={roster?.signalsSeasonType ?? null}
             week={roster?.signalsWeek ?? null}
+            bench={canExecute ? bench : undefined}
+            lookup={canExecute ? lookup : undefined}
+            phaseFor={canExecute ? phaseFor : undefined}
+            locked={!entitled}
+            onSwap={
+              canExecute
+                ? (starter, benchPlayer) =>
+                    executeLineupMove(
+                      { kind: "swap", starterEspnPlayerId: starter.espnPlayerId!, benchEspnPlayerId: benchPlayer.espnPlayerId! },
+                      [starter.espnPlayerId!, benchPlayer.espnPlayerId!]
+                    )
+                : undefined
+            }
           />
+          {canExecute && emptyStarterSlots.length > 0 && (
+            <EmptySlotsSection
+              slots={emptyStarterSlots}
+              lookup={lookup}
+              bench={bench}
+              phaseFor={phaseFor}
+              locked={!entitled}
+              onFill={(slot, benchPlayer) =>
+                executeLineupMove(
+                  { kind: "fill", emptySlotLineupId: slot.lineupSlotId, benchEspnPlayerId: benchPlayer.espnPlayerId! },
+                  [benchPlayer.espnPlayerId!]
+                )
+              }
+            />
+          )}
+          {(roster?.pendingTransactions.length ?? 0) > 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Pending moves{roster?.waiverRank !== null ? ` · Waiver priority #${roster?.waiverRank}` : ""}
+              </h2>
+              <ul className="flex flex-col gap-2">
+                {roster?.pendingTransactions.map((t) => {
+                  const involvedIds = t.items.map((item) => item.espnPlayerId);
+                  const phase = phaseFor(involvedIds[0] ?? null);
+                  return (
+                    <li key={t.id} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
+                      {t.items.map((item, i) => (
+                        <div key={i}>
+                          {item.type === "ADD" ? "+ Add " : "− Drop "}
+                          {resolvePlayerName(item.espnPlayerId)}
+                        </div>
+                      ))}
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <span className="text-xs text-zinc-500">Processes {formatProcessDate(t.processDate)}</span>
+                        <button
+                          onClick={() => executeCancelClaim(t.id, involvedIds)}
+                          disabled={phase !== "idle"}
+                          className="shrink-0 text-xs font-medium text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                        >
+                          {!entitled ? "🔒 Upgrade" : phase === "busy" ? "Cancelling…" : phase === "success" ? "✓ Canceled" : "Cancel"}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
           <RosterSection
             title="Bench"
             players={bench}
@@ -162,6 +619,27 @@ function DashboardContent() {
             seasonType={roster?.signalsSeasonType ?? null}
             week={roster?.signalsWeek ?? null}
           />
+
+          {canExecute && activeLeagueId && (
+            <div ref={freeAgentsRef}>
+              <FreeAgentsSection
+                positionSlotId={freeAgentPositionSlotId}
+                players={freeAgents}
+                loadError={freeAgentsError}
+                onSelectPosition={selectFreeAgentPosition}
+                bench={bench}
+                lookup={lookup}
+                locked={!entitled}
+                phaseFor={phaseFor}
+                pendingAddIds={pendingAddIds}
+                waiverRank={roster?.waiverRank ?? null}
+                leagueSize={roster?.leagueSize ?? null}
+                isFaabLeague={roster?.isFaabLeague ?? true}
+                positionContention={roster?.positionContention ?? {}}
+                onAdd={executeWaiverClaim}
+              />
+            </div>
+          )}
 
           {!roster?.signalsWeek && (
             <div className="rounded-md border border-dashed border-zinc-300 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-700">
@@ -182,12 +660,26 @@ function RosterSection({
   season,
   seasonType,
   week,
+  bench,
+  lookup,
+  phaseFor,
+  locked,
+  onSwap,
 }: {
   title: string;
   players: RosterPlayer[];
   season: string | null;
   seasonType: string | null;
   week: number | null;
+  // Only passed for the Starters section — swapping/picking attaches to
+  // the STARTER's row (same convention as the extension's
+  // SyncedRosterPlan.tsx); bench rows never get this, there's nothing to
+  // swap them into if they're already the one being picked.
+  bench?: RosterPlayer[];
+  lookup?: BoardLookup;
+  phaseFor?: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  locked?: boolean;
+  onSwap?: (starter: RosterPlayer, benchPlayer: RosterPlayer) => void;
 }) {
   if (players.length === 0) return null;
   return (
@@ -195,9 +687,315 @@ function RosterSection({
       <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{title}</h2>
       <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
         {players.map((p) => (
-          <PlayerRow key={p.playerId} player={p} season={season} seasonType={seasonType} week={week} />
+          <PlayerRow
+            key={p.playerId}
+            player={p}
+            season={season}
+            seasonType={seasonType}
+            week={week}
+            bench={bench}
+            lookup={lookup}
+            phaseFor={phaseFor}
+            locked={!!locked}
+            onSwap={onSwap}
+          />
         ))}
       </ul>
+    </section>
+  );
+}
+
+// Ranks candidates by draft-board position when known (unranked ones
+// sorted after) — reused for two different pickers: a same-position
+// starter/empty-slot swap (candidates pre-filtered to one position by the
+// caller) and a free-agent drop-who picker (candidates deliberately NOT
+// position-filtered — you might drop a different position than you're
+// adding, matching the extension's FreeAgentBrowser exactly). Filtering
+// happens at each call site rather than in here so this stays one shared,
+// dumb "given this list, render a toggle+picker" component.
+function rankedCandidates(players: RosterPlayer[], lookup: BoardLookup): Array<{ player: RosterPlayer; rank: number | null }> {
+  return players
+    .map((p) => ({ player: p, rank: p.sleeperPlayerId ? (lookup.bySleeperId.get(p.sleeperPlayerId)?.rank ?? null) : null }))
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+}
+
+// Always available when at least one candidate exists, unlike the single
+// AI-suggested SuggestionRow, which only appears when the (deliberately
+// small, ~50-player) draft board happens to rank someone as a clear
+// upgrade. Real teams have plenty of bench players the board has no
+// opinion on at all; without this, "no AI suggestion" silently meant "no
+// way to change your lineup here," which isn't what a real management
+// dashboard should do.
+function BenchPickerToggle({
+  label,
+  candidates,
+  phaseFor,
+  locked,
+  onPick,
+}: {
+  label: string;
+  candidates: Array<{ player: RosterPlayer; rank: number | null }>;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  locked: boolean;
+  onPick: (player: RosterPlayer) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (candidates.length === 0) return null;
+
+  return (
+    <div className="mt-1">
+      <button onClick={() => setOpen((o) => !o)} className="text-xs text-zinc-500 underline">
+        {open ? "Cancel" : `${label} (${candidates.length} available)`}
+      </button>
+      {open && (
+        <ul className="mt-1 flex flex-col gap-1">
+          {candidates.map(({ player, rank }) => {
+            const phase = phaseFor(player.espnPlayerId);
+            return (
+              <li key={player.playerId}>
+                {/* Always attached, even when locked — the redirect-to-
+                    upgrade lives inside executeLineupMove itself, re-checked
+                    at click time rather than trusted from a stale `locked`
+                    prop (same reasoning as the extension's equivalent
+                    buttons). */}
+                <button
+                  onClick={() => {
+                    onPick(player);
+                    setOpen(false);
+                  }}
+                  disabled={phase !== "idle"}
+                  className="w-full rounded-md border border-zinc-200 px-2 py-1 text-left text-xs hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800"
+                >
+                  {locked ? "🔒 " : phase === "busy" ? "…" : phase === "success" ? "✓ " : ""}
+                  {player.name}
+                  {rank !== null ? ` (#${rank})` : ""}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// A starter slot ESPN's own league settings say should be filled but has no
+// player in it (roster.emptyStarterSlots — see lib/espn/client.ts). ESPN
+// has no roster entry to observe for this; ManualDraftPlan-equivalent logic
+// doesn't apply post-draft, so this renders as its own small section rather
+// than folding into RosterSection, which is built around real players.
+function EmptySlotsSection({
+  slots,
+  lookup,
+  bench,
+  phaseFor,
+  locked,
+  onFill,
+}: {
+  slots: EmptyStarterSlot[];
+  lookup: BoardLookup;
+  bench: RosterPlayer[];
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  locked: boolean;
+  onFill: (slot: EmptyStarterSlot, benchPlayer: RosterPlayer) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Empty starter slots</h2>
+      <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
+        {slots.map((slot, i) => {
+          const suggestion = findSuggestion(slot.position, null, lookup, bench);
+          const phase = suggestion ? phaseFor(suggestion.benchPlayer.espnPlayerId) : "idle";
+          return (
+            <li key={`${slot.lineupSlotId}-${i}`} className="flex flex-col py-2 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="italic text-zinc-500">
+                  Empty <span className="not-italic">· {slot.position}</span>
+                </span>
+              </div>
+              {suggestion && (
+                <SuggestionRow
+                  suggestion={suggestion}
+                  phase={phase}
+                  locked={locked}
+                  verb="Add"
+                  onExecute={() => onFill(slot, suggestion.benchPlayer)}
+                />
+              )}
+              <BenchPickerToggle
+                label="Change"
+                candidates={rankedCandidates(bench.filter((b) => b.position === slot.position), lookup)}
+                phaseFor={phaseFor}
+                locked={locked}
+                onPick={(benchPlayer) => onFill(slot, benchPlayer)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function SuggestionRow({
+  suggestion,
+  phase,
+  locked,
+  verb,
+  onExecute,
+}: {
+  suggestion: Suggestion;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  verb: "Swap" | "Add";
+  onExecute: () => void;
+}) {
+  return (
+    <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-zinc-200 pt-2 dark:border-zinc-800">
+      <p className="text-xs text-indigo-600 dark:text-indigo-400">
+        ▲ On your bench: {suggestion.name} (#{suggestion.rank})
+      </p>
+      <button
+        onClick={onExecute}
+        disabled={phase !== "idle"}
+        className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+      >
+        {locked ? "🔒 Upgrade" : phase === "busy" ? `${verb === "Swap" ? "Swapping" : "Adding"}…` : phase === "success" ? "✓ Done" : verb}
+      </button>
+    </div>
+  );
+}
+
+// Browse-by-position free-agent/waiver pool — mirrors extension/components/
+// sidebar/FreeAgentBrowser.tsx's data/logic, adapted to this file's Tailwind
+// styling instead of the extension's inline styles. One deliberate
+// departure from the extension's UI: there, Add always requires picking a
+// bench player to drop first, even when the roster has open room. Here,
+// Add executes directly (no drop) by default — the extension's forced-drop
+// step doesn't fit this feature's own motivating case (an empty starter
+// slot with nobody at that position at all, meaning there's nothing to
+// drop). "Drop someone to make room" is a secondary, optional picker below
+// it for when the roster actually is full — ESPN's own endpoint is the
+// backstop if a driveless add is attempted without room, the same way it
+// already backstops illegal cross-position lineup slots.
+// Fully controlled — no internal fetch state of its own. The fetch itself
+// (selectFreeAgentPosition) lives in DashboardContent, because it also
+// needs to be triggered from the "zero players at this position" callout
+// above (jumpToFreeAgents), not just from a click inside this section.
+// Keeping the state in one place avoids the alternative of this component
+// reacting to a "preselected position" prop via its own effect, which
+// would just be routing the same click through an extra render.
+function FreeAgentsSection({
+  positionSlotId,
+  players,
+  loadError,
+  onSelectPosition,
+  bench,
+  lookup,
+  locked,
+  phaseFor,
+  pendingAddIds,
+  waiverRank,
+  leagueSize,
+  isFaabLeague,
+  positionContention,
+  onAdd,
+}: {
+  positionSlotId: number | null;
+  players: EspnFreeAgent[] | null;
+  loadError: string | null;
+  onSelectPosition: (slotId: number) => void;
+  bench: RosterPlayer[];
+  lookup: BoardLookup;
+  locked: boolean;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  pendingAddIds: Set<number>;
+  waiverRank: number | null;
+  leagueSize: number | null;
+  isFaabLeague: boolean;
+  positionContention: Record<string, PositionContention>;
+  onAdd: (freeAgent: EspnFreeAgent, dropPlayer: RosterPlayer | null) => void;
+}) {
+  const selectedLabel = FREE_AGENT_POSITIONS.find((p) => p.slotId === positionSlotId)?.label ?? null;
+  const contention = selectedLabel ? positionContention[selectedLabel] : undefined;
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Free agents</h2>
+      <div className="flex flex-wrap gap-1">
+        {FREE_AGENT_POSITIONS.map((p) => (
+          <button
+            key={p.slotId}
+            onClick={() => onSelectPosition(p.slotId)}
+            className={`rounded-md px-2 py-1 text-xs font-medium ${
+              positionSlotId === p.slotId
+                ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
+                : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      {contention && (
+        <p className={`text-xs ${contention.teamsWithGap > 0 ? "text-amber-700 dark:text-amber-400" : "text-zinc-500"}`}>
+          {contention.teamsWithGap === 0
+            ? `📊 No other team is short at ${selectedLabel} — you're likely uncontested here.`
+            : `📊 ${contention.teamsWithGap} other team${contention.teamsWithGap === 1 ? " is" : "s are"} also short at ${selectedLabel}${
+                contention.teamsWithGapAheadInPriority > 0
+                  ? `, including ${contention.teamsWithGapAheadInPriority} with better waiver priority than you — expect competition on the obvious top pick.`
+                  : ", but none outrank your waiver priority."
+              }`}
+        </p>
+      )}
+      {loadError && <p className="text-sm text-red-600">{loadError}</p>}
+      {positionSlotId !== null && !loadError && players === null && <p className="text-sm text-zinc-500">Loading…</p>}
+
+      {players && (
+        <ul className="flex flex-col gap-2">
+          {players.length === 0 && <p className="text-sm text-zinc-500">Nobody available at this position.</p>}
+          {players.slice(0, 15).map((p) => {
+            const phase = phaseFor(p.espnPlayerId);
+            const isPending = pendingAddIds.has(p.espnPlayerId);
+            const caution = !isPending ? priorityCaution(p.percentOwned, waiverRank, leagueSize, isFaabLeague) : null;
+            return (
+              <li key={p.espnPlayerId} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-medium">{p.name}</div>
+                    <div className="text-xs text-zinc-500">
+                      {p.position} {p.team ? `· ${p.team}` : ""} · {p.percentOwned.toFixed(0)}% owned
+                      {p.injuryStatus && (
+                        <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          {p.injuryStatus}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => onAdd(p, null)}
+                    disabled={phase !== "idle" || isPending}
+                    className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    {isPending ? "⏳ Pending" : locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
+                  </button>
+                </div>
+                {caution && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">⚠ {caution}</p>}
+                {!isPending && (
+                  <BenchPickerToggle
+                    label="Drop someone to make room"
+                    candidates={rankedCandidates(bench, lookup)}
+                    phaseFor={phaseFor}
+                    locked={locked}
+                    onPick={(dropPlayer) => onAdd(p, dropPlayer)}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
@@ -207,12 +1005,24 @@ function PlayerRow({
   season,
   seasonType,
   week,
+  bench,
+  lookup,
+  phaseFor,
+  locked,
+  onSwap,
 }: {
   player: RosterPlayer;
   season: string | null;
   seasonType: string | null;
   week: number | null;
+  bench?: RosterPlayer[];
+  lookup?: BoardLookup;
+  phaseFor?: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  locked?: boolean;
+  onSwap?: (starter: RosterPlayer, benchPlayer: RosterPlayer) => void;
 }) {
+  const suggestion = bench && lookup ? findSuggestion(player.position, player.sleeperPlayerId, lookup, bench) : null;
+  const phase = phaseFor?.(player.espnPlayerId) ?? "idle";
   const [expanded, setExpanded] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -273,6 +1083,24 @@ function PlayerRow({
           )}
           {!loading && recommendation === null && "No reasoning available for this player yet."}
         </div>
+      )}
+      {suggestion && onSwap && (
+        <SuggestionRow
+          suggestion={suggestion}
+          phase={phase}
+          locked={!!locked}
+          verb="Swap"
+          onExecute={() => onSwap(player, suggestion.benchPlayer)}
+        />
+      )}
+      {bench && lookup && phaseFor && onSwap && (
+        <BenchPickerToggle
+          label="Change"
+          candidates={rankedCandidates(bench.filter((b) => b.position === player.position), lookup)}
+          phaseFor={phaseFor}
+          locked={!!locked}
+          onPick={(benchPlayer) => onSwap(player, benchPlayer)}
+        />
       )}
     </li>
   );

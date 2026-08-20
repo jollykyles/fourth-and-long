@@ -40,6 +40,7 @@ interface EspnPlayer {
 }
 
 interface EspnRosterEntry {
+  playerId: number;
   playerPoolEntry: { player: EspnPlayer };
   lineupSlotId: number;
 }
@@ -48,11 +49,45 @@ interface EspnTeam {
   id: number;
   name: string;
   roster?: { entries: EspnRosterEntry[] };
+  waiverRank?: number;
+  // Per-team field, NOT the response's top-level field of the same name —
+  // confirmed directly against a real capture that only this one is
+  // reliably scoped to just this team (the top-level field looked
+  // plausibly league-wide instead). Mirrors extension/lib/espnParse.ts's
+  // identical choice.
+  pendingTransactions?: Array<{
+    id: string;
+    status: string;
+    processDate: number;
+    items: Array<{ playerId: number; type: string }>;
+  }>;
 }
 
 interface EspnLeagueResponse {
-  settings?: { name?: string };
+  scoringPeriodId?: number;
+  settings?: {
+    name?: string;
+    size?: number;
+    rosterSettings?: { lineupSlotCounts?: Record<string, number> };
+    // isUsingAcquisitionBudget distinguishes a FAAB league (bid-amount
+    // waivers, not modeled by postEspnWaiverTransaction) from this
+    // project's only confirmed case, rotating priority
+    // (acquisitionType "WAIVERS_TRADITIONAL").
+    acquisitionSettings?: { isUsingAcquisitionBudget?: boolean };
+  };
   teams: EspnTeam[];
+}
+
+// Confirmed by testing: ESPN expects the *raw* espn_s2 value (containing
+// literal / and + characters) in the Cookie header, not the percent-encoded
+// form some browsers show when you copy it from dev tools. Decoding here
+// means the connect flow can accept whatever the user pastes either way.
+// Exported so lib/espn/write.ts (a separate outbound call to ESPN's write
+// host) can build the identical Cookie header without re-deriving this edge
+// case a second time.
+export function buildEspnCookieHeader(auth: EspnAuth): string {
+  const rawS2 = auth.espnS2.includes("%") ? decodeURIComponent(auth.espnS2) : auth.espnS2;
+  return `espn_s2=${rawS2}; SWID=${auth.swid}`;
 }
 
 async function espnGet<T>(
@@ -64,15 +99,14 @@ async function espnGet<T>(
   const viewParams = views.map((v) => `view=${v}`).join("&");
   const url = `${BASE_URL}/seasons/${seasonYear}/segments/0/leagues/${leagueId}?${viewParams}`;
 
-  // Confirmed by testing: ESPN expects the *raw* espn_s2 value (containing
-  // literal / and + characters) in the Cookie header, not the percent-encoded
-  // form some browsers show when you copy it from dev tools. Decoding here
-  // means the connect flow can accept whatever the user pastes either way.
-  const rawS2 = auth.espnS2.includes("%") ? decodeURIComponent(auth.espnS2) : auth.espnS2;
-
   const res = await fetch(url, {
+    // Defense in depth alongside the no-store on this route's own response
+    // (see app/api/leagues/[id]/roster/route.ts) — this reflects live,
+    // rapidly-changing ESPN state (a pending waiver can appear/disappear
+    // within seconds), so nothing in this chain should ever cache it.
+    cache: "no-store",
     headers: {
-      Cookie: `espn_s2=${rawS2}; SWID=${auth.swid}`,
+      Cookie: buildEspnCookieHeader(auth),
     },
   });
 
@@ -157,4 +191,192 @@ export async function getEspnTeamRoster(
       isStarter: !BENCH_SLOT_IDS.has(entry.lineupSlotId),
     };
   });
+}
+
+// lineupSlotId, NOT defaultPositionId — a completely different id space from
+// POSITION_MAP above despite overlapping numbers (defaultPositionId 4 is TE;
+// lineupSlotId 4 is WR). Mirrors extension/lib/espnParse.ts's identical
+// constant of the same name exactly — that file's own comments are visibly
+// paranoid about this exact confusion, worth carrying the same care here.
+// FLEX (23) deliberately excluded — it accepts RB/WR/TE, so "is FLEX empty"
+// can't be checked against one single position the same way.
+const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB", 4: "WR", 6: "TE", 16: "D/ST", 17: "K" };
+
+export interface EmptyStarterSlot {
+  lineupSlotId: number;
+  position: string;
+}
+
+export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
+  // ESPN's own numeric player id (entry.playerId) — getEspnTeamRoster above
+  // never captured this since its only consumer (the read-only dashboard)
+  // never needed it, but every write transaction requires it.
+  espnPlayerId: number;
+  // Raw slot id, not just the derived isStarter boolean — a write needs to
+  // say exactly which slot a player is moving from/to, not just "starter or
+  // not."
+  lineupSlotId: number;
+}
+
+export interface EspnPendingTransaction {
+  id: string;
+  status: string;
+  processDate: string; // ISO — converted from ESPN's epoch-ms at parse time
+  items: Array<{ espnPlayerId: number; type: string }>;
+}
+
+export interface EspnTeamRosterDetailed {
+  players: EspnRosterEntryDetailed[];
+  scoringPeriodId: number;
+  emptyStarterSlots: EmptyStarterSlot[];
+  // Rotating waiver priority, 1 = first — only meaningful when
+  // isFaabLeague is false. Confirmed present directly on the team object
+  // (team.waiverRank), same response already being parsed.
+  waiverRank: number | null;
+  pendingTransactions: EspnPendingTransaction[];
+  // Team count (settings.size) — used to scale "is this good priority"
+  // relative to actual league size rather than an arbitrary absolute
+  // cutoff (see the priority-cost advisory in the dashboard/extension UI).
+  leagueSize: number | null;
+  // Defaults to true (fails closed) when the field is missing, so
+  // priority-cost advisory never fires on a guess.
+  isFaabLeague: boolean;
+  // Per-position competitive-landscape signal, keyed by position label
+  // ("QB", "RB", ...). ESPN never exposes what any other team has actually
+  // queued on waivers (confirmed directly: every other team's
+  // pendingTransactions comes back completely absent from this same
+  // response, not just empty — standard practice across fantasy platforms,
+  // not a gap in what this project pulls). This is the honest substitute:
+  // every team's current ROSTER is visible in the same response already
+  // being fetched here, so "how many other teams also have zero players at
+  // this position" is a real, computable proxy for contention risk, not a
+  // guess.
+  positionContention: Record<string, PositionContention>;
+}
+
+export interface PositionContention {
+  // Other teams (not this one) with zero rostered players at this
+  // position.
+  teamsWithGap: number;
+  // Of those, how many have better (lower) waiver priority than this team
+  // — the ones actually capable of beating a contested claim.
+  teamsWithGapAheadInPriority: number;
+}
+
+// Sibling to getEspnTeamRoster, not a replacement — that function already
+// has two consumers (the dashboard's read-only view, and the connect-flow
+// roster preview) whose return shape shouldn't change out from under them.
+// This one exists specifically for lib/espn/write.ts's callers, which need
+// espnPlayerId/lineupSlotId/scoringPeriodId/emptyStarterSlots that the
+// original never captured.
+export async function getEspnTeamRosterDetailed(
+  leagueId: string,
+  seasonYear: number,
+  teamId: number,
+  auth: EspnAuth
+): Promise<EspnTeamRosterDetailed> {
+  // Exact view= set confirmed from a real captured mRoster request, kept
+  // verbatim rather than trimmed — see extension/entrypoints/espn-
+  // interceptor.content.ts's buildRosterPollUrl, the identical list. This
+  // used to be just ["mRoster", "mSettings"], trimmed down to "only what
+  // this function's fields obviously need" — that trim silently dropped
+  // waiverRank/pendingTransactions (only populated by mPendingTransactions,
+  // not by mRoster/mSettings at all, confirmed by a real empty response
+  // despite a genuine pending claim existing), exactly the failure mode
+  // this comment now warns against.
+  const data = await espnGet<EspnLeagueResponse>(
+    leagueId,
+    seasonYear,
+    ["mDraftDetail", "mLiveScoring", "mMatchupScore", "mPendingTransactions", "mPositionalRatings", "mRoster", "mSettings", "mTeam", "modular", "mNav"],
+    auth
+  );
+  const team = data.teams.find((t) => t.id === teamId);
+  const leagueSize = data.settings?.size ?? null;
+  const isFaabLeague = data.settings?.acquisitionSettings?.isUsingAcquisitionBudget ?? true;
+  if (!team?.roster) {
+    return {
+      players: [],
+      scoringPeriodId: data.scoringPeriodId ?? 0,
+      emptyStarterSlots: [],
+      waiverRank: null,
+      pendingTransactions: [],
+      leagueSize,
+      isFaabLeague,
+      positionContention: {},
+    };
+  }
+
+  const players: EspnRosterEntryDetailed[] = team.roster.entries.map((entry) => {
+    const player = entry.playerPoolEntry.player;
+    const status = player.injuryStatus;
+    return {
+      espnPlayerId: entry.playerId,
+      name: player.fullName,
+      position: POSITION_MAP[player.defaultPositionId] ?? `POS_${player.defaultPositionId}`,
+      proTeamId: player.proTeamId,
+      team: espnProTeamIdToSleeperAbbr(player.proTeamId),
+      injuryStatus: status && status !== "ACTIVE" ? status : null,
+      isStarter: !BENCH_SLOT_IDS.has(entry.lineupSlotId),
+      lineupSlotId: entry.lineupSlotId,
+    };
+  });
+
+  // A truly empty starter slot has no roster entry at all to be missing
+  // from — ESPN doesn't emit a placeholder for it — so the only way to
+  // notice one is expected count (league settings) vs. occupied count
+  // (entries actually at that lineupSlotId) coming out unequal. Mirrors
+  // extension/lib/espnParse.ts's parseEspnRoster exactly.
+  const lineupSlotCounts = data.settings?.rosterSettings?.lineupSlotCounts ?? {};
+  const emptyStarterSlots: EmptyStarterSlot[] = [];
+  for (const [slotIdStr, position] of Object.entries(SINGLE_POSITION_LINEUP_SLOTS)) {
+    const slotId = Number(slotIdStr);
+    const expected = lineupSlotCounts[slotIdStr] ?? 0;
+    const occupied = team.roster.entries.filter((e) => e.lineupSlotId === slotId).length;
+    for (let i = occupied; i < expected; i++) {
+      emptyStarterSlots.push({ lineupSlotId: slotId, position });
+    }
+  }
+
+  // No new fetch — every other team's roster is already present in this
+  // same response (confirmed live: real, differentiated per-team roster
+  // counts came back for all 6 teams in a real league, not just this one).
+  const myWaiverRank = team.waiverRank ?? null;
+  const positionContention: Record<string, PositionContention> = {};
+  for (const position of new Set(Object.values(SINGLE_POSITION_LINEUP_SLOTS))) {
+    let teamsWithGap = 0;
+    let teamsWithGapAheadInPriority = 0;
+    for (const other of data.teams) {
+      if (other.id === teamId) continue;
+      const hasPosition = (other.roster?.entries ?? []).some(
+        (e) => (POSITION_MAP[e.playerPoolEntry.player.defaultPositionId] ?? null) === position
+      );
+      if (!hasPosition) {
+        teamsWithGap++;
+        if (myWaiverRank !== null && other.waiverRank !== undefined && other.waiverRank < myWaiverRank) {
+          teamsWithGapAheadInPriority++;
+        }
+      }
+    }
+    positionContention[position] = { teamsWithGap, teamsWithGapAheadInPriority };
+  }
+
+  return {
+    players,
+    // Confirmed present with this view set — real scoringPeriodId values
+    // (e.g. 1) were seen directly in live transaction bodies during Phase 1
+    // testing. Falls back to 0 only as a defensive default, not because
+    // this is still an open question.
+    scoringPeriodId: data.scoringPeriodId ?? 0,
+    emptyStarterSlots,
+    waiverRank: team.waiverRank ?? null,
+    pendingTransactions: (team.pendingTransactions ?? []).map((t) => ({
+      id: t.id,
+      status: t.status,
+      processDate: new Date(t.processDate).toISOString(),
+      items: t.items.map((i) => ({ espnPlayerId: i.playerId, type: i.type })),
+    })),
+    leagueSize,
+    isFaabLeague,
+    positionContention,
+  };
 }

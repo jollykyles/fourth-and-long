@@ -1,16 +1,26 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { getAllPlayers, getLeagueRosters } from "@/lib/sleeper/client";
-import { getEspnTeamRoster } from "@/lib/espn/client";
+import {
+  getEspnTeamRosterDetailed,
+  type EmptyStarterSlot,
+  type EspnPendingTransaction,
+  type PositionContention,
+} from "@/lib/espn/client";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 
 // Common shape both platforms normalize into for the dashboard.
+// espnPlayerId/lineupSlotId are ESPN-only (null for Sleeper) — added so the
+// dashboard can execute a lineup swap/fill, which needs ESPN's own numeric
+// player id and current slot id, not just isStarter.
 interface RosterPlayer {
   playerId: string;
   sleeperPlayerId: string | null;
+  espnPlayerId: number | null;
+  lineupSlotId: number | null;
   name: string;
   position: string | null;
   team: string | null;
@@ -22,6 +32,8 @@ interface RosterPlayer {
 interface BasePlayer {
   playerId: string;
   sleeperPlayerId: string | null;
+  espnPlayerId: number | null;
+  lineupSlotId: number | null;
   name: string;
   position: string | null;
   team: string | null;
@@ -29,10 +41,10 @@ interface BasePlayer {
   isStarter: boolean;
 }
 
-// Given a persisted league id, loads it (RLS-scoped to the signed-in user)
-// and fetches the live roster for whichever platform it is. ESPN's
-// espn_s2/SWID never leave this route decrypted — they're pulled from the
-// DB, decrypted in memory, used for one outbound fetch, and discarded.
+// Given a persisted league id, loads it and fetches the live roster for
+// whichever platform it is. ESPN's espn_s2/SWID never leave this route
+// decrypted — they're pulled from the DB, decrypted in memory, used for one
+// outbound fetch, and discarded.
 //
 // Also resolves each player to our global sleeper_player_id (native for
 // Sleeper rosters, matched by name+team for ESPN rosters — see
@@ -40,21 +52,45 @@ interface BasePlayer {
 // and week, attaches a zero-cost isCloseCall flag from the ambiguity
 // heuristic. Signals only ever get populated going forward from today, so
 // past-season views never get this enrichment — there's nothing to show.
+//
+// resolveAuthedUser (bearer or cookie) instead of a direct cookie-session
+// check — the popup's "check your team quickly" view (extension/components/
+// TeamQuickView.tsx) calls this via bearer token, same as every other
+// extension-facing route. The admin client bypasses RLS, so the league
+// lookup is scoped to authed.userId explicitly instead of relying on a
+// database policy to do it.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const authed = await resolveAuthedUser(_req);
+  if (!authed) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
-  const { data: league, error } = await supabase.from("leagues").select("*").eq("id", id).single();
+  const admin = createAdminClient();
+  const { data: league, error } = await admin
+    .from("leagues")
+    .select("*")
+    .eq("id", id)
+    .eq("user_id", authed.userId)
+    .single();
   if (error || !league) {
     return NextResponse.json({ error: "League not found." }, { status: 404 });
   }
 
   try {
     let basePlayers: BasePlayer[];
+    // ESPN-only — stay null/[] for a Sleeper league below (Sleeper's public
+    // API is read-only for third parties, so there's no equivalent write
+    // path to support here).
+    let scoringPeriodId: number | null = null;
+    let emptyStarterSlots: EmptyStarterSlot[] = [];
+    let waiverRank: number | null = null;
+    let pendingTransactions: EspnPendingTransaction[] = [];
+    let leagueSize: number | null = null;
+    // Defaults true (fails closed) — matches getEspnTeamRosterDetailed's
+    // own default, so a Sleeper league (which never sets this) can't be
+    // mistaken for a confirmed rotating-priority league by anything
+    // downstream that reads this flag.
+    let isFaabLeague = true;
+    let positionContention: Record<string, PositionContention> = {};
 
     if (league.platform === "sleeper") {
       const [rosters, allPlayers] = await Promise.all([
@@ -70,6 +106,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         .map((p) => ({
           playerId: p.player_id,
           sleeperPlayerId: p.player_id,
+          espnPlayerId: null,
+          lineupSlotId: null,
           name: p.full_name ?? `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim(),
           position: p.position,
           team: p.team,
@@ -82,18 +120,25 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         swid: decryptSecret(league.espn_swid_encrypted),
       };
       const seasonYear = Number(league.season);
-      const rosterPlayers = await getEspnTeamRoster(
+      const detailed = await getEspnTeamRosterDetailed(
         league.espn_league_id,
         seasonYear,
         league.espn_team_id,
         auth
       );
+      const rosterPlayers = detailed.players;
+      scoringPeriodId = detailed.scoringPeriodId;
+      emptyStarterSlots = detailed.emptyStarterSlots;
+      waiverRank = detailed.waiverRank;
+      pendingTransactions = detailed.pendingTransactions;
+      leagueSize = detailed.leagueSize;
+      isFaabLeague = detailed.isFaabLeague;
+      positionContention = detailed.positionContention;
 
       // Match each ESPN roster player to our global sleeper_player_id by
       // name+team. Scoped to an IN-list of this roster's names (~15-20
       // players), so no pagination concern like the full-table lookups
       // elsewhere in the signals pipeline.
-      const admin = createAdminClient();
       const names = rosterPlayers.map((p) => p.name);
       const { data: candidates } = await admin
         .from("players")
@@ -118,6 +163,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
             : p.team
               ? lookupByNameTeam(nameTeamIndex, p.name, p.team)
               : null,
+        espnPlayerId: p.espnPlayerId,
+        lineupSlotId: p.lineupSlotId,
         name: p.name,
         position: p.position,
         team: p.team,
@@ -147,7 +194,17 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       signalsSeason,
       signalsWeek,
       signalsSeasonType,
-    });
+      scoringPeriodId,
+      emptyStarterSlots,
+      waiverRank,
+      pendingTransactions,
+      leagueSize,
+      isFaabLeague,
+      positionContention,
+    // Live, per-user, rapidly-changing ESPN state (a cancelled or newly-
+    // submitted waiver claim should be reflected on the very next fetch,
+    // not until a hard page refresh) — never safe to cache at any layer.
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Couldn't load that roster." },
