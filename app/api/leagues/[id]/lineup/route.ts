@@ -125,7 +125,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         resultStatus: "success",
         responsePayload: result,
       });
-      return NextResponse.json({ ok: true, items: result.items });
+      // isPending true means ESPN queued this instead of applying it — not
+      // documented as possible for a ROSTER transaction (see
+      // lib/espn/write.ts's postEspnCancelTransaction comment), but not
+      // proven impossible either, so this stays honest about it rather
+      // than always claiming ok:true regardless. Nothing changed on the
+      // roster yet in that case, same as the extension's identical check.
+      return NextResponse.json({ ok: !result.isPending, isPending: result.isPending, items: result.items });
     } catch (err) {
       const message = err instanceof Error ? err.message : "ESPN rejected this move.";
       await logEspnAction({

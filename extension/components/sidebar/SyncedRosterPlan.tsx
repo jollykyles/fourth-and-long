@@ -168,14 +168,21 @@ export function SyncedRosterPlan({
       );
       logAudit(actionKind, items, "success", result);
       if (result.isPending && transactionType === "ROSTER") {
-        // Confirmed happening when the player being started has already
-        // locked (their game started) — ESPN queues the lineup change
-        // instead of applying it, the same way it queues a waiver claim.
-        // Unlike the WAIVER case below, nothing changed on the roster and
-        // there's no "Pending Moves" section for lineup swaps to land in,
-        // so leaving this row showing success/"Swapped" would be false —
-        // reset to idle instead of leaving the button stuck there until a
-        // manual reload (the bug this replaced).
+        // NOT confirmed against a real capture — lib/espn/write.ts's own
+        // comment says the opposite (every ROSTER capture on hand so far
+        // executed instantly or failed outright, never pending). This is a
+        // defensive branch, not a documented case: the reported bug (button
+        // stuck on success until a manual refresh) is consistent with ESPN
+        // queuing a locked-game lineup change the same way it queues a
+        // waiver claim, but that specific cause hasn't been captured live.
+        // Handling it defensively costs nothing if it never actually
+        // happens — this branch just never fires — and fixes the stuck
+        // button outright if it does. Unlike the WAIVER case below, nothing
+        // changed on the roster and there's no "Pending Moves" section for
+        // lineup swaps to land in, so leaving this row showing
+        // success/"Swapped" would be false regardless — reset to idle
+        // instead of leaving the button stuck until a manual reload (the
+        // bug this replaced).
         setAction(null);
         setSwapError("ESPN queued this move instead of applying it — likely because that player's game has already started. Nothing changed on your roster yet.");
         return;
