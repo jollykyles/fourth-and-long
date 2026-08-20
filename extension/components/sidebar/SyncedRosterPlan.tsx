@@ -5,7 +5,7 @@ import { sendEspnTransaction } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
 
@@ -81,6 +81,12 @@ export function SyncedRosterPlan({
   // read (see executeLineupItems and the `locked` props below) — there's
   // no "assume yes while we wait" path, only "assume no until confirmed."
   const [entitled, setEntitled] = useState<boolean | null>(null);
+  // Free for every connected ESPN league (see the route's own comment) —
+  // unlike `entitled`, this never gates whether the suggestion is fetched
+  // or shown, only whether handleWaiverSuggestion's button actually
+  // executes it.
+  const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
+  const [waiverSuggestionsError, setWaiverSuggestionsError] = useState<string | null>(null);
 
   useEffect(() => {
     withTimeout(
@@ -95,6 +101,17 @@ export function SyncedRosterPlan({
       .then((data) => setEntitled(data.entitled))
       .catch(() => setEntitled(false));
   }, []);
+
+  useEffect(() => {
+    if (!leagueId) return;
+    withTimeout(
+      callBackground<{ waiverDecisions: WaiverSuggestion[] }>({ type: "backend:waiverSuggestions", leagueId }),
+      10000,
+      "Couldn't reach 4th & Long's servers."
+    )
+      .then((data) => setWaiverSuggestions(data.waiverDecisions))
+      .catch((err) => setWaiverSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
+  }, [leagueId]);
 
   // Best-effort, never lets a logging failure surface as if the roster
   // action itself failed — see backendApi.ts's logAuditEvent doc comment.
@@ -263,6 +280,21 @@ export function SyncedRosterPlan({
     ]);
   }
 
+  // Same shape as handleAddDrop, sourced from a WaiverSuggestion (backend/
+  // suggestions, the free lib/autopilot/waiverDecisions.ts engine) instead
+  // of a FreeAgentBrowser pick — no full EspnFreeAgent object exists for a
+  // suggestion (it never went through a live free-agent search response),
+  // so this builds the transaction items directly from the ids/names/status
+  // the suggestion already carries rather than needing one.
+  function handleWaiverSuggestion(suggestion: WaiverSuggestion) {
+    setKnownNames((prev) => new Map(prev).set(suggestion.addEspnPlayerId, suggestion.addName));
+    const transactionType = suggestion.addStatus === "FREEAGENT" ? "FREEAGENT" : "WAIVER";
+    return executeTransaction("add_drop", transactionType, [
+      { playerId: suggestion.addEspnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
+      { playerId: suggestion.dropEspnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
+    ]);
+  }
+
   function resolvePlayerName(espnPlayerId: number): string {
     return (
       players.find((p) => p.espnPlayerId === espnPlayerId)?.name ??
@@ -381,6 +413,24 @@ export function SyncedRosterPlan({
                 entry={p.sleeperPlayerId ? lookup.bySleeperId.get(p.sleeperPlayerId) : undefined}
                 phase={phaseFor(p.espnPlayerId)}
                 locked={!entitled}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {waiverSuggestionsError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{waiverSuggestionsError}</p>}
+      {waiverSuggestions && waiverSuggestions.length > 0 && (
+        <section>
+          <h3 style={sectionHeaderStyle}>WAIVER SUGGESTIONS</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {waiverSuggestions.map((s) => (
+              <WaiverSuggestionRow
+                key={s.addEspnPlayerId}
+                suggestion={s}
+                phase={phaseFor(s.addEspnPlayerId)}
+                locked={!entitled}
+                onExecute={() => handleWaiverSuggestion(s)}
               />
             ))}
           </div>
@@ -629,6 +679,54 @@ function RowShell({ phase, children }: { phase: "idle" | "busy" | "success"; chi
     >
       {children}
     </div>
+  );
+}
+
+// Free for every connected ESPN league (see fetchWaiverSuggestions's own
+// comment) — same free-to-see/paid-to-execute split as SuggestionAction's
+// lineup swaps, just for the waiver-wire equivalent that had no proactive
+// surface anywhere before this (FreeAgentBrowser only ever showed
+// something once a user manually picked a position to browse).
+function WaiverSuggestionRow({
+  suggestion,
+  phase,
+  locked,
+  onExecute,
+}: {
+  suggestion: WaiverSuggestion;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute: () => void;
+}) {
+  return (
+    <RowShell phase={phase}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: "var(--chalk)", fontSize: 13, fontWeight: 600 }}>
+            ＋ {suggestion.addName} <span style={{ color: "var(--chalk-dim)", fontWeight: 400 }}>for</span> {suggestion.dropName}
+          </div>
+          <div style={{ color: "var(--chalk-dim)", fontSize: 11, marginTop: 1 }}>{suggestion.reason}</div>
+        </div>
+        <button
+          onClick={onExecute}
+          disabled={phase !== "idle"}
+          style={{
+            flexShrink: 0,
+            padding: "5px 10px",
+            borderRadius: 6,
+            border: locked ? "1px solid var(--wire)" : "none",
+            background: locked ? "transparent" : phase === "success" ? SUCCESS_COLOR : "var(--accent-o)",
+            color: locked ? "var(--chalk-dim)" : "var(--board)",
+            font: "700 11px var(--font-body)",
+            cursor: phase === "idle" ? "pointer" : "default",
+            transition: "background 200ms ease, transform 200ms ease",
+            transform: phase === "success" ? "scale(1.06)" : "scale(1)",
+          }}
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
+        </button>
+      </div>
+    </RowShell>
   );
 }
 

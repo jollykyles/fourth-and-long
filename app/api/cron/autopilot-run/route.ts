@@ -1,33 +1,10 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
-import { getEspnTeamRosterDetailed } from "@/lib/espn/client";
-import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
-import {
-  postEspnLineupTransaction,
-  postEspnWaiverTransaction,
-  postEspnFreeAgentTransaction,
-  type EspnLineupMoveItem,
-} from "@/lib/espn/write";
-import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
+import { postEspnLineupTransaction, postEspnWaiverTransaction, postEspnFreeAgentTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
-import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
-import { computeLineupDecisions, type DecisionRosterPlayer } from "@/lib/autopilot/lineupDecisions";
-import { computeWaiverDecisions, type FreeAgentCandidate } from "@/lib/autopilot/waiverDecisions";
-
-// Same-position-only, mirrors SINGLE_POSITION_LINEUP_SLOTS in lib/espn/
-// client.ts and FREE_AGENT_POSITIONS in the dashboard — FLEX (23)
-// deliberately excluded, same reasoning as lineupDecisions.ts: no
-// cross-position legality decoded here.
-const WAIVER_CHECK_POSITIONS: Array<{ slotId: number; label: string }> = [
-  { slotId: 0, label: "QB" },
-  { slotId: 2, label: "RB" },
-  { slotId: 4, label: "WR" },
-  { slotId: 6, label: "TE" },
-  { slotId: 16, label: "D/ST" },
-  { slotId: 17, label: "K" },
-];
+import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
 
 // Vercel's native Cron Jobs (see vercel.json) issue a GET with
 // `Authorization: Bearer $CRON_SECRET` auto-attached — unlike the other
@@ -44,12 +21,14 @@ function isAuthorizedCronRequest(req: Request): boolean {
   return req.headers.get("x-cron-secret") === secret;
 }
 
-// Sweeps every autopilot_enabled league, re-checks entitlement, pulls a
-// fresh roster, computes lineup decisions (lib/autopilot/lineupDecisions.ts)
-// and waiver decisions (lib/autopilot/waiverDecisions.ts), and executes
-// each. Waiver claims only auto-execute for rotating-priority leagues —
-// see the FAAB branch below for why a FAAB league gets an advisory log
-// entry instead of a real bid.
+// Sweeps every autopilot_enabled league, re-checks entitlement, and
+// EXECUTES whatever lib/autopilot/computeTeamDecisions.ts decides (the
+// same computation app/api/leagues/[id]/suggestions/route.ts uses to show
+// free, non-executing suggestions to every connected ESPN league — this
+// route is the paid half of that split, not a separate brain). Waiver
+// claims only auto-execute for rotating-priority leagues — see the FAAB
+// branch below for why a FAAB league gets an advisory log entry instead
+// of a real bid.
 //
 // hasActiveAutopilot fails closed in production today regardless of what
 // runs here — AUTOPILOT_PLAN_VARIANT_ID is unset until real billing exists
@@ -85,88 +64,25 @@ export async function GET(req: Request) {
         espnS2: decryptSecret(league.espn_s2_encrypted),
         swid: decryptSecret(league.espn_swid_encrypted),
       };
-      const detailed = await getEspnTeamRosterDetailed(
-        league.espn_league_id,
-        Number(league.season),
-        league.espn_team_id,
-        auth
-      );
-
-      await syncLeagueSettingsIfStale(admin, league.id, league.settings_synced_at, detailed.settings);
-
-      const seasonStr = String(league.season);
-
-      // Match each ESPN roster player to our global sleeper_player_id by
-      // name+team — identical approach to app/api/leagues/[id]/roster/
-      // route.ts (including the D/ST special-case: ESPN's "Patriots D/ST"
-      // vs Sleeper's "New England Patriots" can't be name-matched, but
-      // Sleeper's defense player_id is just the team abbreviation).
-      const names = detailed.players.map((p) => p.name);
-      const { data: candidates } = await admin
-        .from("players")
-        .select("sleeper_player_id, full_name, nfl_team")
-        .in("full_name", names.length > 0 ? names : [""]);
-      const nameTeamIndex = buildNameTeamIndex(
-        Object.fromEntries(
-          (candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
-        )
-      );
-      const roster: DecisionRosterPlayer[] = detailed.players.map((p) => ({
-        espnPlayerId: p.espnPlayerId,
-        sleeperPlayerId:
-          p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(nameTeamIndex, p.name, p.team) : null,
-        position: p.position,
-        lineupSlotId: p.lineupSlotId,
-        isStarter: p.isStarter,
-        injuryStatus: p.injuryStatus,
-      }));
-
-      const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([
-        admin
-          .from("recommendations")
-          .select("sleeper_player_id, verdict")
-          .eq("season", seasonStr)
-          .eq("week", detailed.scoringPeriodId),
-        admin.from("draft_board_entries").select("sleeper_player_id, position, rank").eq("season", seasonStr),
-      ]);
-
-      const decisions = computeLineupDecisions(
-        roster,
-        detailed.emptyStarterSlots,
-        (recommendationRows ?? []).map((r) => ({
-          sleeperPlayerId: r.sleeper_player_id,
-          verdict: r.verdict as "start" | "sit" | "flex-toss-up" | null,
-        })),
-        (draftBoardRows ?? []).map((r) => ({
-          sleeperPlayerId: r.sleeper_player_id,
-          position: r.position,
-          rank: r.rank,
-        }))
-      );
+      const { detailed, lineupDecisions, waiverDecisions } = await computeTeamDecisions({
+        admin,
+        leagueRowId: league.id,
+        settingsSyncedAt: league.settings_synced_at,
+        espnLeagueId: league.espn_league_id,
+        seasonYear: Number(league.season),
+        espnTeamId: league.espn_team_id,
+        auth,
+      });
 
       let executed = 0;
-      for (const decision of decisions) {
+      for (const decision of lineupDecisions) {
         const items: EspnLineupMoveItem[] =
           decision.kind === "swap"
             ? [
-                {
-                  playerId: decision.starterEspnPlayerId,
-                  fromLineupSlotId: decision.starterLineupSlotId,
-                  toLineupSlotId: decision.benchLineupSlotId,
-                },
-                {
-                  playerId: decision.benchEspnPlayerId,
-                  fromLineupSlotId: decision.benchLineupSlotId,
-                  toLineupSlotId: decision.starterLineupSlotId,
-                },
+                { playerId: decision.starterEspnPlayerId, fromLineupSlotId: decision.starterLineupSlotId, toLineupSlotId: decision.benchLineupSlotId },
+                { playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: decision.starterLineupSlotId },
               ]
-            : [
-                {
-                  playerId: decision.benchEspnPlayerId,
-                  fromLineupSlotId: decision.benchLineupSlotId,
-                  toLineupSlotId: decision.emptySlotLineupId,
-                },
-              ];
+            : [{ playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: decision.emptySlotLineupId }];
         const action = decision.kind === "swap" ? "autopilot_lineup_swap" : "autopilot_lineup_fill";
 
         try {
@@ -210,56 +126,6 @@ export async function GET(req: Request) {
           });
         }
       }
-
-      // Waiver decisions run regardless of whether any lineup decision
-      // fired — the two are independent (bench-position quality vs.
-      // starter-position quality), and a league with a perfect lineup can
-      // still have a droppable bench player.
-      const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
-      const freeAgentNames: string[] = [];
-      const rawFreeAgentsByPosition = new Map<string, Awaited<ReturnType<typeof getEspnFreeAgents>>>();
-      for (const { slotId, label } of WAIVER_CHECK_POSITIONS) {
-        const freeAgents = await getEspnFreeAgents(
-          league.espn_league_id,
-          Number(league.season),
-          detailed.scoringPeriodId,
-          slotId,
-          auth
-        );
-        rawFreeAgentsByPosition.set(label, freeAgents);
-        freeAgentNames.push(...freeAgents.map((fa) => fa.name));
-      }
-      const { data: freeAgentCandidates } = await admin
-        .from("players")
-        .select("sleeper_player_id, full_name, nfl_team")
-        .in("full_name", freeAgentNames.length > 0 ? freeAgentNames : [""]);
-      const freeAgentNameTeamIndex = buildNameTeamIndex(
-        Object.fromEntries(
-          (freeAgentCandidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
-        )
-      );
-      for (const [label, freeAgents] of rawFreeAgentsByPosition) {
-        freeAgentsByPosition.set(
-          label,
-          freeAgents.map((fa) => ({
-            espnPlayerId: fa.espnPlayerId,
-            sleeperPlayerId:
-              fa.position === "D/ST" ? (fa.team ?? null) : fa.team ? lookupByNameTeam(freeAgentNameTeamIndex, fa.name, fa.team) : null,
-            position: fa.position,
-            status: fa.status,
-          }))
-        );
-      }
-
-      const waiverDecisions = computeWaiverDecisions(
-        roster.filter((p) => !p.isStarter),
-        freeAgentsByPosition,
-        (recommendationRows ?? []).map((r) => ({
-          sleeperPlayerId: r.sleeper_player_id,
-          verdict: r.verdict as "start" | "sit" | "flex-toss-up" | null,
-        })),
-        (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }))
-      );
 
       let waiversExecuted = 0;
       for (const decision of waiverDecisions) {
@@ -331,7 +197,7 @@ export async function GET(req: Request) {
         }
       }
 
-      if (decisions.length === 0 && waiverDecisions.length === 0) {
+      if (lineupDecisions.length === 0 && waiverDecisions.length === 0) {
         await logEspnAction({
           userId: league.user_id,
           actor: "autopilot",
@@ -347,7 +213,7 @@ export async function GET(req: Request) {
 
       results.push({
         leagueId: league.id,
-        status: `swept_lineup_${executed}_of_${decisions.length}_waivers_${waiversExecuted}_of_${waiverDecisions.length}`,
+        status: `swept_lineup_${executed}_of_${lineupDecisions.length}_waivers_${waiversExecuted}_of_${waiverDecisions.length}`,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error.";
