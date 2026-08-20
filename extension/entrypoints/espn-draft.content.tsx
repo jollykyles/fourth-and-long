@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { useEffect, useState } from "react";
 import { getTokensCss } from "@/lib/tokens.css";
 import { callBackground } from "@/lib/messages";
+import { useEspnUrlParam } from "@/lib/useEspnUrlParam";
 import { FloatingPanel } from "@/components/FloatingPanel";
 import type { DraftBoardEntry } from "@/lib/backendApi";
 
@@ -44,7 +45,9 @@ function extractPoolPlayers(data: unknown): PoolPlayer[] {
   return [];
 }
 
-export function DraftAssistant({ myTeamId }: { myTeamId: number }) {
+export function DraftAssistant() {
+  const myTeamIdParam = useEspnUrlParam("teamId");
+  const myTeamId = myTeamIdParam ? Number(myTeamIdParam) : null;
   const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
   const [draftedNames, setDraftedNames] = useState<Set<string>>(new Set());
   const [myTurn, setMyTurn] = useState<boolean | null>(null);
@@ -60,6 +63,15 @@ export function DraftAssistant({ myTeamId }: { myTeamId: number }) {
   }, []);
 
   useEffect(() => {
+    // Reset draft-pick tracking whenever the active team/league changes —
+    // e.g. switching which draft you're viewing via in-app navigation,
+    // without a page reload — instead of carrying over another draft's
+    // stale picks/turn state.
+    setDraftedNames(new Set());
+    setMyTurn(null);
+    setPoolSize(0);
+    if (!myTeamId) return;
+
     const playerPoolById = new Map<number, PoolPlayer>();
 
     function onMessage(event: MessageEvent) {
@@ -94,13 +106,15 @@ export function DraftAssistant({ myTeamId }: { myTeamId: number }) {
       // live updates over a socket, and what they look like, so this can
       // be wired for real afterward instead of guessed at.
       if (event.data.type === "espn-ws-message") {
-        console.log("[Fourth & Long] espn-ws-message", event.data.url, event.data.data);
+        console.log("[4th & Long] espn-ws-message", event.data.url, event.data.data);
       }
     }
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [myTeamId]);
+
+  if (!myTeamId) return null; // not on a specific team's draft view — nothing to show
 
   if (board === null) {
     return (
@@ -155,18 +169,14 @@ export function DraftAssistant({ myTeamId }: { myTeamId: number }) {
   );
 }
 
-// Best guess at the draft room's URL, per research into community tooling —
-// not directly confirmed (no source shows the live URL, only adjacent pages
-// like the pre-draft "waiting room" and post-draft "recap"). Broadened to
-// match reasonably close variants; confirm/correct against the real page.
+// Confirmed against a real live draft. Mounts unconditionally — DraftAssistant
+// reads teamId reactively via useEspnUrlParam so switching drafts in-app
+// (no page reload) still works.
 export default defineContentScript({
   matches: ["https://fantasy.espn.com/football/draft*"],
   cssInjectionMode: "ui",
 
   async main(ctx) {
-    const teamId = Number(new URL(location.href).searchParams.get("teamId"));
-    if (!teamId) return;
-
     const ui = await createShadowRootUi(ctx, {
       name: "fourth-and-long-draft-panel",
       position: "overlay",
@@ -175,7 +185,7 @@ export default defineContentScript({
       css: getTokensCss(),
       onMount: (container) => {
         const root = ReactDOM.createRoot(container);
-        root.render(<DraftAssistant myTeamId={teamId} />);
+        root.render(<DraftAssistant />);
         return root;
       },
       onRemove: (root) => root?.unmount(),

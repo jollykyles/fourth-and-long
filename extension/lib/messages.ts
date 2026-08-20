@@ -1,5 +1,5 @@
 import { browser } from "#imports";
-import type { RosterFlagPlayer } from "@/lib/backendApi";
+import type { RosterFlagPlayer, AuditLogEntry } from "@/lib/backendApi";
 
 // Internal message protocol between extension pages/content scripts and
 // the background service worker. Centralized here because literally every
@@ -16,7 +16,22 @@ export type BackgroundRequest =
   | { type: "backend:rosterFlags"; players: RosterFlagPlayer[] }
   | { type: "backend:recommendation"; sleeperPlayerId: string; season: string; seasonType: string; week: number }
   | { type: "backend:myLeagues" }
-  | { type: "backend:draftBoard"; season: string };
+  | { type: "backend:autopilotStatus" }
+  | { type: "backend:leagueRoster"; leagueId: string }
+  | { type: "backend:draftBoard"; season: string }
+  | { type: "backend:teamSignalEvents"; sleeperPlayerIds: string[]; season: string }
+  | { type: "backend:logAuditEvent"; entry: AuditLogEntry }
+  | { type: "backend:draftInsights"; season: string }
+  | { type: "backend:draftPlan"; leagueId: string; teamId: number; season: string }
+  | {
+      type: "backend:assignDraftPlanSlot";
+      leagueId: string;
+      teamId: number;
+      season: string;
+      slotLabel: string;
+      sleeperPlayerId: string | null;
+    }
+  | { type: "openDraftBoard" };
 
 export async function callBackground<T>(request: BackgroundRequest): Promise<T> {
   const response = await browser.runtime.sendMessage(request);

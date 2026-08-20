@@ -1,7 +1,20 @@
 import { authStorage } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
 import { getLeague, getLeagueUsers, getLeagueRosters } from "@/lib/sleeperApi";
-import { fetchRosterFlags, fetchRecommendation, fetchMyLeagues, fetchDraftBoard } from "@/lib/backendApi";
+import {
+  fetchRosterFlags,
+  fetchRecommendation,
+  fetchMyLeagues,
+  fetchLeagueRoster,
+  fetchDraftBoard,
+  fetchTeamSignalEvents,
+  fetchDraftInsights,
+  fetchDraftPlan,
+  assignDraftPlanSlot,
+  enableEspnAutopilot,
+  fetchAutopilotStatus,
+  logAuditEvent,
+} from "@/lib/backendApi";
 import type { BackgroundRequest } from "@/lib/messages";
 
 interface AuthBridgeMessage {
@@ -20,6 +33,64 @@ function isAuthBridgeMessage(msg: unknown): msg is AuthBridgeMessage {
   );
 }
 
+// Sent by app/(app)/extension/autopilot-connect only after it has shown the
+// specific Auto-Pilot disclosure and the user clicked through it — this
+// message itself is the trigger to go read espn_s2/SWID via chrome.cookies.
+interface AutopilotEnableMessage {
+  type: "fourth-and-long:autopilot-enable";
+  leagueId: string;
+  teamId: number;
+  season: string;
+  leagueName: string;
+}
+
+function isAutopilotEnableMessage(msg: unknown): msg is AutopilotEnableMessage {
+  return (
+    typeof msg === "object" &&
+    msg !== null &&
+    (msg as { type?: unknown }).type === "fourth-and-long:autopilot-enable" &&
+    typeof (msg as { leagueId?: unknown }).leagueId === "string" &&
+    typeof (msg as { teamId?: unknown }).teamId === "number" &&
+    typeof (msg as { season?: unknown }).season === "string" &&
+    typeof (msg as { leagueName?: unknown }).leagueName === "string"
+  );
+}
+
+// The only place in this codebase that ever reads espn_s2/SWID — every
+// other ESPN interaction (reads via espn-interceptor.content.ts, writes via
+// its MAIN-world fetch) deliberately never touches these cookies at all,
+// piggybacking on requests the page's own script already made. chrome.cookies
+// is a background-only, privileged API (not reachable from a content script
+// or MAIN-world page code) requiring the "cookies" permission — see
+// wxt.config.ts for why that specific permission is safe here: it only ever
+// fires from this one handler, itself only reachable after the consent page
+// has shown the user exactly what this does.
+async function handleAutopilotEnable(message: AutopilotEnableMessage): Promise<{ success: boolean; error?: string }> {
+  const ESPN_URL = "https://fantasy.espn.com/";
+  const [espnS2Cookie, swidCookie] = await Promise.all([
+    browser.cookies.get({ url: ESPN_URL, name: "espn_s2" }),
+    browser.cookies.get({ url: ESPN_URL, name: "SWID" }),
+  ]);
+
+  if (!espnS2Cookie?.value || !swidCookie?.value) {
+    return { success: false, error: "Couldn't find your ESPN login in this browser. Make sure you're signed into fantasy.espn.com, then try again." };
+  }
+
+  try {
+    await enableEspnAutopilot({
+      leagueId: message.leagueId,
+      teamId: message.teamId,
+      season: message.season,
+      leagueName: message.leagueName,
+      espnS2: espnS2Cookie.value,
+      swid: swidCookie.value,
+    });
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "Something went wrong." };
+  }
+}
+
 export default defineBackground(() => {
   // The web-app-to-extension auth handoff: /extension/connect (only
   // reachable signed in) mints a token via /api/extension/auth and sends it
@@ -32,15 +103,21 @@ export default defineBackground(() => {
       sendResponse({ success: false, error: "Untrusted sender." });
       return;
     }
-    if (!isAuthBridgeMessage(message)) {
-      sendResponse({ success: false, error: "Unrecognized message." });
-      return;
+
+    if (isAuthBridgeMessage(message)) {
+      authStorage.setValue({ token: message.token, email: message.email }).then(() => {
+        sendResponse({ success: true });
+      });
+      return true; // keep the message channel open for the async sendResponse above
     }
 
-    authStorage.setValue({ token: message.token, email: message.email }).then(() => {
-      sendResponse({ success: true });
-    });
-    return true; // keep the message channel open for the async sendResponse above
+    if (isAutopilotEnableMessage(message)) {
+      handleAutopilotEnable(message).then(sendResponse);
+      return true;
+    }
+
+    sendResponse({ success: false, error: "Unrecognized message." });
+    return;
   });
 
   // Internal router (extension pages + content scripts -> here) — see
@@ -54,6 +131,25 @@ export default defineBackground(() => {
       );
     return true;
   });
+
+  // ESPN's fantasy app is a single-page app — clicking around inside it
+  // (draft room -> roster, switching leagues) changes the URL via
+  // history.pushState/replaceState, not a real page load, so content
+  // scripts never get re-injected for it and an already-mounted panel is
+  // stuck showing whatever was true when it first loaded. This is the
+  // extension API built specifically to observe History-API navigation;
+  // relaying it to the tab's own content scripts lets them re-derive
+  // state (see lib/useEspnUrlParam.ts) without needing a hard reload.
+  browser.webNavigation.onHistoryStateUpdated.addListener(
+    (details) => {
+      if (details.frameId !== 0) return; // top-level frame only
+      browser.tabs.sendMessage(details.tabId, { type: "fourth-and-long:spa-navigation", url: details.url }).catch(() => {
+        // No content script listening on this tab (e.g. it hasn't finished
+        // injecting yet) — nothing to relay to.
+      });
+    },
+    { url: [{ hostSuffix: "fantasy.espn.com" }] }
+  );
 });
 
 async function handleBackgroundRequest(message: BackgroundRequest): Promise<unknown> {
@@ -70,7 +166,32 @@ async function handleBackgroundRequest(message: BackgroundRequest): Promise<unkn
       return fetchRecommendation(message.sleeperPlayerId, message.season, message.seasonType, message.week);
     case "backend:myLeagues":
       return fetchMyLeagues();
+    case "backend:autopilotStatus":
+      return fetchAutopilotStatus();
+    case "backend:leagueRoster":
+      return fetchLeagueRoster(message.leagueId);
     case "backend:draftBoard":
       return fetchDraftBoard(message.season);
+    case "backend:teamSignalEvents":
+      return fetchTeamSignalEvents(message.sleeperPlayerIds, message.season);
+    case "backend:logAuditEvent":
+      return logAuditEvent(message.entry);
+    case "backend:draftInsights":
+      return fetchDraftInsights(message.season);
+    case "backend:draftPlan":
+      return fetchDraftPlan(message.leagueId, message.teamId, message.season);
+    case "backend:assignDraftPlanSlot":
+      return assignDraftPlanSlot({
+        leagueId: message.leagueId,
+        teamId: message.teamId,
+        season: message.season,
+        slotLabel: message.slotLabel,
+        sleeperPlayerId: message.sleeperPlayerId,
+      });
+    case "openDraftBoard":
+      // Content scripts can't call browser.tabs directly — only the
+      // background worker and privileged extension pages (popup) can.
+      await browser.tabs.create({ url: browser.runtime.getURL("/draftboard.html") });
+      return undefined;
   }
 }

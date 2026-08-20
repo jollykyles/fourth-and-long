@@ -17,16 +17,34 @@ interface RosterPanelListProps {
   season: string | null;
   seasonType: string | null;
   week: number | null;
+  onPlanDraft: () => void;
 }
 
-export function RosterPanelList({ players, season, seasonType, week }: RosterPanelListProps) {
+export function RosterPanelList({ players, season, seasonType, week, onPlanDraft }: RosterPanelListProps) {
   const closeCalls = players.filter((p) => p.isCloseCall);
 
   if (!season || !seasonType || !week) {
     return (
-      <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>
-        No live signals yet — check back once the season&apos;s underway.
-      </p>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>
+          No live signals yet — check back once the season&apos;s underway.
+        </p>
+        <button
+          onClick={onPlanDraft}
+          style={{
+            alignSelf: "flex-start",
+            padding: "7px 12px",
+            borderRadius: 6,
+            border: "none",
+            background: "var(--accent-o)",
+            color: "var(--board)",
+            font: "700 12px var(--font-body)",
+            cursor: "pointer",
+          }}
+        >
+          Plan your draft →
+        </button>
+      </div>
     );
   }
 
@@ -78,7 +96,7 @@ function PlayerRow({
             week,
           }),
           10000,
-          "Couldn't reach Fourth & Long's servers."
+          "Couldn't reach 4th & Long's servers."
         );
         setVerdict(data.recommendation?.verdict ?? null);
         setReasoning(data.recommendation?.reasoning_markdown ?? null);

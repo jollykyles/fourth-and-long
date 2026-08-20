@@ -1,0 +1,670 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { callBackground } from "@/lib/messages";
+import { withTimeout } from "@/lib/withTimeout";
+import { sendEspnTransaction } from "@/lib/espnWrite";
+import { WEB_APP_URL } from "@/lib/config";
+import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
+import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
+import type { DraftBoardEntry } from "@/lib/backendApi";
+import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
+import type { EspnTransactionItem } from "@/lib/espnWrite";
+
+const POSITION_ORDER = ["QB", "RB", "WR", "TE", "D/ST", "K"];
+const SEASON = String(new Date().getFullYear());
+
+interface BoardLookup {
+  bySleeperId: Map<string, DraftBoardEntry>;
+  byPosition: Map<string, DraftBoardEntry[]>; // sorted by rank ascending
+}
+
+interface SyncedRosterPlanProps {
+  players: SyncedRosterPlayer[];
+  leagueId: string | null;
+  teamId: number | null;
+  scoringPeriodId: number | null;
+  espnSeasonId: string | null;
+  memberId: string | null;
+  emptyStarterSlots: EmptyStarterSlot[];
+  leagueName: string | null;
+  waiverRank: number | null;
+  pendingTransactions: EspnPendingTransaction[];
+  leagueSize: number | null;
+  isFaabLeague: boolean;
+  onLineupSwap: (updates: Array<{ espnPlayerId: number; lineupSlotId: number }>) => void;
+}
+
+// Once a real ESPN roster exists (the draft's happened), a page of empty
+// slots asking you to plan a draft that already occurred is actively
+// unhelpful — this replaces that with the real roster, annotated with real
+// current draft-board rank + real ESPN injury status, and same-position
+// suggestions computed from real data only (never a fabricated "this
+// player got hurt" narrative — see InsightsSection for why that's not
+// something this project can build honestly right now).
+export function SyncedRosterPlan({
+  players,
+  leagueId,
+  teamId,
+  scoringPeriodId,
+  espnSeasonId,
+  memberId,
+  emptyStarterSlots,
+  leagueName,
+  waiverRank,
+  pendingTransactions,
+  leagueSize,
+  isFaabLeague,
+  onLineupSwap,
+}: SyncedRosterPlanProps) {
+  const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  // One combined state instead of two separate nullable ones (busy/success)
+  // — a player can only ever be in one phase at a time, and keeping that as
+  // a type invariant rules out them ever going out of sync with each other.
+  // Tracks every player id the transaction touches (both sides of a swap,
+  // not just the one clicked) — a starter/bench swap moves each of them to
+  // the OTHER section as soon as onLineupSwap applies (same render the
+  // success phase lands in, since React 18 batches the two setState calls
+  // together), so a single tracked id would end up unmatched by either
+  // section's row the instant it mattered.
+  const [action, setAction] = useState<{ espnPlayerIds: number[]; phase: "busy" | "success" } | null>(null);
+  // Names for players not on the current roster (a pending ADD's target
+  // isn't in `players` yet) — populated only from free agents this session
+  // has actually clicked Add on (see handleAddDrop), not a general lookup.
+  // A pending claim from before this session, or made directly on ESPN,
+  // falls back to a numeric label in the Pending Moves list below rather
+  // than fetching a name specially — a real gap, not a bug, kept small on
+  // purpose rather than adding a whole second free-agent-by-id fetch path
+  // for what's mostly a cosmetic gap.
+  const [knownNames, setKnownNames] = useState<Map<number, string>>(new Map());
+  // null (still loading) is treated the same as false everywhere this is
+  // read (see executeLineupItems and the `locked` props below) — there's
+  // no "assume yes while we wait" path, only "assume no until confirmed."
+  const [entitled, setEntitled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    withTimeout(
+      callBackground<{ board: DraftBoardEntry[] }>({ type: "backend:draftBoard", season: SEASON }),
+      10000,
+      "Couldn't reach 4th & Long's servers."
+    )
+      .then((data) => setBoard(data.board))
+      .catch((err) => setError(err instanceof Error ? err.message : "Something went wrong."));
+
+    callBackground<{ entitled: boolean }>({ type: "backend:autopilotStatus" })
+      .then((data) => setEntitled(data.entitled))
+      .catch(() => setEntitled(false));
+  }, []);
+
+  // Best-effort, never lets a logging failure surface as if the roster
+  // action itself failed — see backendApi.ts's logAuditEvent doc comment.
+  function logAudit(action: string, items: EspnTransactionItem[], resultStatus: "success" | "error", responseOrError: unknown) {
+    if (!leagueId || !teamId) return;
+    callBackground({
+      type: "backend:logAuditEvent",
+      entry: {
+        actor: "user",
+        espnLeagueId: leagueId,
+        espnTeamId: teamId,
+        action,
+        requestPayload: { items },
+        resultStatus,
+        ...(resultStatus === "success" ? { responsePayload: responseOrError } : { errorMessage: String(responseOrError) }),
+      },
+    }).catch(() => {});
+  }
+
+  // Shared by handleSwap/handleFill (ROSTER-type, always instant) and
+  // handleAddDrop (WAIVER-type, often goes PENDING — see the branch below
+  // for why that status needs different handling, not just a variant of
+  // the same success path).
+  async function executeTransaction(
+    actionKind: string,
+    transactionType: "ROSTER" | "WAIVER",
+    items: EspnTransactionItem[],
+    bidAmount: number | null = null
+  ) {
+    const actionPlayerIds = items.map((item) => item.playerId);
+    setSwapError(null);
+    // This write goes straight from the browser to ESPN's API (see below) —
+    // it never touches our backend, so there's no server-side checkpoint to
+    // gate it at. This client-side check is the only place that can, which
+    // is why it's re-verified here rather than only trusted from the
+    // `locked` prop the button rendered with (that prop can go stale;
+    // clicking always re-checks the state actually held right now).
+    if (!entitled) {
+      const params = new URLSearchParams({ leagueName: leagueName ?? "" });
+      window.open(`${WEB_APP_URL}/extension/upgrade?${params.toString()}`, "_blank");
+      return;
+    }
+    // Surfaced instead of silently no-op'ing: every one of these normally
+    // arrives from the same intercepted mRoster/mTeam payload (see
+    // useEspnRoster), all at once — if exactly one is missing, that says
+    // something specific about what ESPN's response didn't include this
+    // time, worth seeing rather than guessing at. Checked individually
+    // (not via one combined condition) so each also narrows its own
+    // variable's type for the sendEspnTransaction call below.
+    if (!leagueId) return setSwapError("Can't execute yet — missing league id. Try reloading the ESPN page.");
+    if (!teamId) return setSwapError("Can't execute yet — missing team id. Try reloading the ESPN page.");
+    if (!espnSeasonId) return setSwapError("Can't execute yet — missing season. Try reloading the ESPN page.");
+    if (scoringPeriodId === null) return setSwapError("Can't execute yet — missing scoring period. Try reloading the ESPN page.");
+    if (!memberId) return setSwapError("Can't execute yet — missing member id. Try reloading the ESPN page.");
+
+    setAction({ espnPlayerIds: actionPlayerIds, phase: "busy" });
+    try {
+      const result = await withTimeout(
+        sendEspnTransaction(leagueId, espnSeasonId, {
+          isLeagueManager: false,
+          teamId,
+          type: transactionType,
+          memberId,
+          scoringPeriodId,
+          executionType: "EXECUTE",
+          items,
+          ...(transactionType === "WAIVER" ? { bidAmount } : {}),
+        }),
+        10000,
+        "Couldn't reach ESPN."
+      );
+      logAudit(actionKind, items, "success", result);
+      setAction({ espnPlayerIds: actionPlayerIds, phase: "success" });
+      if (result.isPending) {
+        // A waiver claim doesn't actually change the roster yet — it's
+        // queued for later processing (could be days), confirmed by a real
+        // captured claim coming back status:"PENDING". Calling
+        // onLineupSwap or reloading here would be actively misleading:
+        // there's nothing new on the roster to reflect yet, and a reload
+        // would just show the exact same team, easy to misread as "it
+        // didn't work." The success state above is left showing instead of
+        // being handed off to a reload.
+        return;
+      }
+      onLineupSwap(result.items.map((item) => ({ espnPlayerId: item.playerId, lineupSlotId: item.toLineupSlotId })));
+      // This write goes straight to ESPN's API from MAIN-world fetch (see
+      // espn-interceptor.content.ts) — it never goes through ESPN's own
+      // page's React/Redux state, the same way this extension never writes
+      // to it for anything else either. That means the real ESPN UI behind
+      // this sidebar has no idea anything changed and will keep showing
+      // the old lineup until something reloads it. A full reload is the
+      // only way to guarantee that page catches up — held off briefly so
+      // the success state above is actually visible first. Sidebar.tsx
+      // persists open/tab to sessionStorage on every change, which
+      // survives this reload, so the panel comes back open on this same
+      // tab instead of landing closed.
+      setTimeout(() => location.reload(), 900);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong.";
+      logAudit(actionKind, items, "error", message);
+      setSwapError(message);
+      setAction(null);
+    }
+  }
+
+  // Only the "bench" suggestion source (see findSuggestion) can be executed
+  // directly — both players are already on this roster, so both
+  // espnPlayerId/lineupSlotId are known. A "board" suggestion (someone else's
+  // free agent, ranked ahead league-wide) would need an add+drop transaction
+  // instead of a lineup move, which needs that player's ESPN numeric id — the
+  // draft board only carries sleeperPlayerId today, and nothing yet resolves
+  // one to the other outside the draft-day flow. Executing those stays a
+  // manual "go do this on ESPN" suggestion until that lookup exists.
+  function handleSwap(starter: SyncedRosterPlayer, bench: SyncedRosterPlayer) {
+    return executeTransaction("lineup_swap", "ROSTER", [
+      { playerId: starter.espnPlayerId, type: "LINEUP", fromLineupSlotId: starter.lineupSlotId, toLineupSlotId: bench.lineupSlotId },
+      { playerId: bench.espnPlayerId, type: "LINEUP", fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: starter.lineupSlotId },
+    ]);
+  }
+
+  // No starter to bench here — the slot was already empty, so this is a
+  // single-item move instead of handleSwap's two-item pair.
+  function handleFill(emptySlot: EmptyStarterSlot, bench: SyncedRosterPlayer) {
+    return executeTransaction("lineup_fill", "ROSTER", [
+      { playerId: bench.espnPlayerId, type: "LINEUP", fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: emptySlot.lineupSlotId },
+    ]);
+  }
+
+  // Confirmed against two independent real captured waiver claims: a
+  // single WAIVER-type transaction carrying both an ADD and a DROP item
+  // together, not two separate transactions. bidAmount stays null — this
+  // is a plain-priority-waiver league (no FAAB bid UI seen in either
+  // capture); a real FAAB league would need this to be a real number.
+  function handleAddDrop(freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer) {
+    setKnownNames((prev) => new Map(prev).set(freeAgent.espnPlayerId, freeAgent.name));
+    return executeTransaction("add_drop", "WAIVER", [
+      { playerId: freeAgent.espnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
+      { playerId: drop.espnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
+    ]);
+  }
+
+  function resolvePlayerName(espnPlayerId: number): string {
+    return (
+      players.find((p) => p.espnPlayerId === espnPlayerId)?.name ??
+      knownNames.get(espnPlayerId) ??
+      `Player #${espnPlayerId}`
+    );
+  }
+
+  if (error) return <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{error}</p>;
+  if (board === null) return <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading…</p>;
+
+  const lookup: BoardLookup = { bySleeperId: new Map(), byPosition: new Map() };
+  for (const e of board) {
+    lookup.bySleeperId.set(e.sleeperPlayerId, e);
+    const list = lookup.byPosition.get(e.position) ?? [];
+    list.push(e);
+    lookup.byPosition.set(e.position, list);
+  }
+
+  const rosterIds = new Set(players.map((p) => p.sleeperPlayerId).filter((id): id is string => id !== null));
+  const starters = players.filter((p) => p.isStarter);
+  const bench = players.filter((p) => !p.isStarter);
+
+  function phaseFor(espnPlayerId: number): "idle" | "busy" | "success" {
+    return action?.espnPlayerIds.includes(espnPlayerId) ? action.phase : "idle";
+  }
+
+  // Cross-referenced into FreeAgentBrowser so a player already claimed
+  // doesn't show a live "Add" button — confirmed against a real capture
+  // that a player with a pending claim still appears in the free-agent
+  // browse results (onTeamId stays 0 until the claim actually processes),
+  // so without this check the exact bug reported would repeat: the extension
+  // showing someone as available with no indication a claim is already in.
+  const pendingAddIds = new Set(
+    pendingTransactions.flatMap((t) => t.items.filter((i) => i.type === "ADD").map((i) => i.espnPlayerId))
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {leagueId && teamId && <AutopilotBanner leagueId={leagueId} teamId={teamId} leagueName={leagueName} />}
+
+      {swapError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{swapError}</p>}
+
+      {pendingTransactions.length > 0 && (
+        <section>
+          <h3 style={sectionHeaderStyle}>
+            PENDING MOVES{waiverRank !== null ? ` · Waiver priority #${waiverRank}` : ""}
+          </h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {pendingTransactions.map((t) => (
+              <div
+                key={t.id}
+                style={{
+                  border: "1px solid var(--wire)",
+                  borderRadius: "var(--radius)",
+                  background: "var(--board-raised)",
+                  padding: "9px 12px",
+                }}
+              >
+                {t.items.map((item, i) => (
+                  <div key={i} style={{ fontSize: 12.5, color: "var(--chalk)" }}>
+                    {item.type === "ADD" ? "＋ Add " : "− Drop "}
+                    {resolvePlayerName(item.espnPlayerId)}
+                  </div>
+                ))}
+                <div style={{ fontSize: 11, color: "var(--chalk-dim)", marginTop: 4 }}>
+                  Processes {formatProcessDate(t.processDate)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h3 style={sectionHeaderStyle}>STARTERS</h3>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {starters.map((p, i) => {
+            const suggestion = findSuggestion(p.position, p.sleeperPlayerId, lookup, rosterIds, bench);
+            return (
+              <RosterPlayerRow
+                key={`${p.sleeperPlayerId ?? p.name}-${i}`}
+                player={p}
+                entry={p.sleeperPlayerId ? lookup.bySleeperId.get(p.sleeperPlayerId) : undefined}
+                suggestion={suggestion}
+                phase={phaseFor(p.espnPlayerId)}
+                locked={!entitled}
+                onExecute={suggestion?.source === "bench" ? () => handleSwap(p, suggestion.benchPlayer) : undefined}
+              />
+            );
+          })}
+          {emptyStarterSlots.map((slot, i) => {
+            const suggestion = findSuggestion(slot.position, null, lookup, rosterIds, bench);
+            return (
+              <EmptySlotRow
+                key={`empty-${slot.lineupSlotId}-${i}`}
+                position={slot.position}
+                suggestion={suggestion}
+                phase={suggestion?.source === "bench" ? phaseFor(suggestion.benchPlayer.espnPlayerId) : "idle"}
+                locked={!entitled}
+                onExecute={suggestion?.source === "bench" ? () => handleFill(slot, suggestion.benchPlayer) : undefined}
+              />
+            );
+          })}
+        </div>
+      </section>
+
+      {bench.length > 0 && (
+        <section>
+          <h3 style={sectionHeaderStyle}>BENCH</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {bench.map((p, i) => (
+              <RosterPlayerRow
+                key={`${p.sleeperPlayerId ?? p.name}-${i}`}
+                player={p}
+                entry={p.sleeperPlayerId ? lookup.bySleeperId.get(p.sleeperPlayerId) : undefined}
+                phase={phaseFor(p.espnPlayerId)}
+                locked={!entitled}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {leagueId && espnSeasonId && scoringPeriodId !== null && (
+        <section>
+          <h3 style={sectionHeaderStyle}>FREE AGENTS</h3>
+          <FreeAgentBrowser
+            leagueId={leagueId}
+            espnSeasonId={espnSeasonId}
+            scoringPeriodId={scoringPeriodId}
+            bench={bench}
+            locked={!entitled}
+            phaseFor={phaseFor}
+            pendingAddIds={pendingAddIds}
+            waiverRank={waiverRank}
+            leagueSize={leagueSize}
+            isFaabLeague={isFaabLeague}
+            onAddDrop={handleAddDrop}
+          />
+        </section>
+      )}
+    </div>
+  );
+}
+
+const sectionHeaderStyle = {
+  font: "800 12px var(--font-display)",
+  letterSpacing: "0.05em",
+  color: "var(--accent-o)",
+  margin: "0 0 8px",
+} as const;
+
+// Opens the consent screen in a new tab rather than doing anything itself —
+// this component never touches ESPN's session cookies. See
+// app/(app)/extension/autopilot-connect on the web app for the actual
+// disclosure + consent step, and background.ts's autopilot-enable handler
+// for the capture that only happens after the user accepts it there.
+function AutopilotBanner({ leagueId, teamId, leagueName }: { leagueId: string; teamId: number; leagueName: string | null }) {
+  const params = new URLSearchParams({
+    leagueId,
+    teamId: String(teamId),
+    season: SEASON,
+    leagueName: leagueName ?? "",
+  });
+  return (
+    <a
+      href={`${WEB_APP_URL}/extension/autopilot-connect?${params.toString()}`}
+      target="_blank"
+      rel="noreferrer"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        padding: "10px 12px",
+        borderRadius: "var(--radius)",
+        border: "1px solid var(--accent-o)",
+        background: "var(--board-raised)",
+        textDecoration: "none",
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ font: "800 11px var(--font-display)", letterSpacing: "0.03em", color: "var(--accent-o)" }}>
+          AUTO-PILOT
+        </div>
+        <div style={{ fontSize: 11, color: "var(--chalk-dim)", marginTop: 2 }}>
+          Connect free — unlocks automatic management ($5/mo, optional)
+        </div>
+      </div>
+      <span style={{ flexShrink: 0, color: "var(--accent-o)", fontSize: 16 }}>→</span>
+    </a>
+  );
+}
+
+type Suggestion =
+  | { label: string; name: string; rank: number; source: "bench"; benchPlayer: SyncedRosterPlayer }
+  | { label: string; name: string; rank: number; source: "board" };
+
+// Same-position only — ESPN's real FLEX/bench-slot mechanics aren't fully
+// decoded here (see lib/espnParse.ts's isStarter, a simplification of the
+// real lineupSlotId), so this deliberately stays conservative: only ever
+// compares two players who share an exact position, never suggests a
+// cross-position flex swap it can't actually verify is legal.
+//
+// Takes position/currentSleeperPlayerId rather than a full starter object
+// so the same logic covers an empty starter slot too (no player occupying
+// it, hence no sleeperPlayerId to look up — currentRank comes out
+// undefined, which the comparisons below already treat as "no floor, any
+// ranked bench player is an upgrade over nothing").
+function findSuggestion(
+  position: string | null,
+  currentSleeperPlayerId: string | null,
+  lookup: BoardLookup,
+  rosterIds: Set<string>,
+  bench: SyncedRosterPlayer[]
+): Suggestion | null {
+  if (!position) return null;
+  const currentRank = currentSleeperPlayerId ? lookup.bySleeperId.get(currentSleeperPlayerId)?.rank : undefined;
+
+  const benchOption = bench
+    .filter((b) => b.position === position && b.sleeperPlayerId)
+    .map((b) => ({ player: b, entry: lookup.bySleeperId.get(b.sleeperPlayerId!) }))
+    .filter((b): b is { player: SyncedRosterPlayer; entry: DraftBoardEntry } => !!b.entry)
+    .sort((a, b) => a.entry.rank - b.entry.rank)[0];
+  if (benchOption && (currentRank === undefined || benchOption.entry.rank < currentRank)) {
+    return {
+      label: "On your bench",
+      name: benchOption.player.name ?? benchOption.entry.name,
+      rank: benchOption.entry.rank,
+      source: "bench",
+      benchPlayer: benchOption.player,
+    };
+  }
+
+  const boardOption = (lookup.byPosition.get(position) ?? []).find((e) => !rosterIds.has(e.sleeperPlayerId));
+  if (boardOption && currentRank !== undefined && boardOption.rank < currentRank) {
+    return { label: "Ranked ahead league-wide (check availability)", name: boardOption.name, rank: boardOption.rank, source: "board" };
+  }
+
+  return null;
+}
+
+function formatProcessDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const SUCCESS_COLOR = "#7FB8A0"; // same muted green SyncedRosterPlan's own VERDICT_COLOR-equivalent ("sleeper") used to use — kept consistent with the rest of this file's palette rather than introducing a new one.
+
+function RosterPlayerRow({
+  player,
+  entry,
+  suggestion,
+  phase,
+  locked,
+  onExecute,
+}: {
+  player: SyncedRosterPlayer;
+  entry: DraftBoardEntry | undefined;
+  suggestion?: Suggestion | null;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute?: () => void;
+}) {
+  return (
+    <RowShell phase={phase}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ color: "var(--chalk)", fontSize: 13, fontWeight: 600 }}>{player.name}</span>
+        {entry && <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>#{entry.rank}</span>}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 1 }}>
+        <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>
+          {player.position} {player.team ? `· ${player.team}` : ""}
+        </span>
+        {player.injuryStatus && (
+          <span
+            style={{
+              font: "700 9px var(--font-body)",
+              letterSpacing: "0.04em",
+              color: "var(--accent-x)",
+              border: "1px solid var(--accent-x)",
+              borderRadius: 4,
+              padding: "1px 4px",
+            }}
+          >
+            {player.injuryStatus}
+          </span>
+        )}
+      </div>
+      <SuggestionAction
+        suggestion={suggestion}
+        phase={phase}
+        locked={locked}
+        onExecute={onExecute}
+        verb="Swap"
+        verbIng="Swapping"
+        verbDone="Swapped"
+      />
+    </RowShell>
+  );
+}
+
+// A starter slot ESPN's own league settings say should be filled but has no
+// player in it (see espnParse's emptyStarterSlots) — same card shell as a
+// real roster row, just without a player to show, and "Add" phrasing
+// instead of "Swap" since there's nothing being benched, only added.
+function EmptySlotRow({
+  position,
+  suggestion,
+  phase,
+  locked,
+  onExecute,
+}: {
+  position: string;
+  suggestion: Suggestion | null;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute?: () => void;
+}) {
+  return (
+    <RowShell phase={phase}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ color: "var(--chalk-dim)", fontSize: 13, fontWeight: 600, fontStyle: "italic" }}>Empty</span>
+        <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>{position}</span>
+      </div>
+      <SuggestionAction
+        suggestion={suggestion}
+        phase={phase}
+        locked={locked}
+        onExecute={onExecute}
+        verb="Add"
+        verbIng="Adding"
+        verbDone="Added"
+      />
+    </RowShell>
+  );
+}
+
+function RowShell({ phase, children }: { phase: "idle" | "busy" | "success"; children: ReactNode }) {
+  return (
+    <div
+      style={{
+        border: `1px solid ${phase === "success" ? SUCCESS_COLOR : "var(--wire)"}`,
+        borderRadius: "var(--radius)",
+        background: "var(--board-raised)",
+        padding: "9px 12px",
+        opacity: phase === "busy" ? 0.6 : 1,
+        transition: "border-color 200ms ease, opacity 150ms ease",
+        // Plays once, right as a swap/fill actually lands (see
+        // executeLineupItems — this is the same ~900ms window before the
+        // page reload takes over). Kept to a self-contained pop on the row
+        // that was actually clicked rather than an animation that follows
+        // the player across sections: starters/bench are two separate
+        // arrays rendered by two separate .map() calls, so the row that
+        // was a starter and the row that becomes one are, structurally,
+        // different elements in different lists — a true "slides from one
+        // section to the other" animation needs FLIP-style position
+        // tracking across that boundary, which isn't worth building for a
+        // state that a hard reload replaces well under a second later.
+        animation: phase === "success" ? "fourthAndLongPopIn 240ms ease" : undefined,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function SuggestionAction({
+  suggestion,
+  phase,
+  locked,
+  onExecute,
+  verb,
+  verbIng,
+  verbDone,
+}: {
+  suggestion?: Suggestion | null;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute?: () => void;
+  verb: string;
+  verbIng: string;
+  verbDone: string;
+}) {
+  if (!suggestion) return null;
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        paddingTop: 8,
+        borderTop: "1px dashed var(--wire)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 11, color: "var(--accent-o)" }}>
+          ▲ {suggestion.label}: {suggestion.name} (#{suggestion.rank})
+        </div>
+      </div>
+      {onExecute && (
+        // Clicking always fires onExecute even when locked — the redirect
+        // to /extension/upgrade lives in executeLineupItems itself (see
+        // SyncedRosterPlan's re-check comment there), so this button only
+        // ever needs to set correct expectations before the click, not
+        // branch its own behavior.
+        <button
+          onClick={onExecute}
+          disabled={phase !== "idle"}
+          style={{
+            flexShrink: 0,
+            padding: "5px 10px",
+            borderRadius: 6,
+            border: locked ? "1px solid var(--wire)" : "none",
+            background: locked ? "transparent" : phase === "success" ? SUCCESS_COLOR : "var(--accent-o)",
+            color: locked ? "var(--chalk-dim)" : "var(--board)",
+            font: "700 11px var(--font-body)",
+            cursor: phase === "idle" ? "pointer" : "default",
+            transition: "background 200ms ease, transform 200ms ease",
+            transform: phase === "success" ? "scale(1.06)" : "scale(1)",
+          }}
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? `${verbIng}…` : phase === "success" ? `✓ ${verbDone}` : verb}
+        </button>
+      )}
+    </div>
+  );
+}
