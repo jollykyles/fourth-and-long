@@ -37,5 +37,21 @@ export function getTokensCss(): string {
       --font-body: ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
       color-scheme: dark;
     }
+
+    /* Shared roster-action animations (SyncedRosterPlan.tsx). Named and
+       scoped here rather than per-component so they're defined once
+       regardless of which Shadow DOM they end up used in.
+       fourthAndLongPoofOut is defined but not yet applied anywhere — staged
+       for when a real drop action exists (see SyncedRosterPlan.tsx's
+       comment on why add/drop execution isn't wired up yet), not dead code
+       to be confused with an oversight. */
+    @keyframes fourthAndLongPopIn {
+      from { transform: scale(0.85); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    @keyframes fourthAndLongPoofOut {
+      from { transform: scale(1) rotate(0deg); opacity: 1; }
+      to { transform: scale(0.6) rotate(8deg); opacity: 0; }
+    }
   `;
 }

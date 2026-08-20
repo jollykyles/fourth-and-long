@@ -36,7 +36,7 @@ function SleeperPanel({ leagueId, rosterId }: { leagueId: string; rosterId: numb
             signalsSeasonType: string | null;
           }>({ type: "backend:rosterFlags", players: playerIds.map((id) => ({ sleeperPlayerId: id })) }),
           10000,
-          "Couldn't reach Fourth & Long's servers."
+          "Couldn't reach 4th & Long's servers."
         );
 
         setPlayers(flags.results);
@@ -56,7 +56,13 @@ function SleeperPanel({ leagueId, rosterId }: { leagueId: string; rosterId: numb
         <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading…</p>
       )}
       {!error && players !== null && (
-        <RosterPanelList players={players} season={season} seasonType={seasonType} week={week} />
+        <RosterPanelList
+          players={players}
+          season={season}
+          seasonType={seasonType}
+          week={week}
+          onPlanDraft={() => callBackground({ type: "openDraftBoard" }).catch(() => {})}
+        />
       )}
     </FloatingPanel>
   );

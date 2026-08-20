@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { getTokensCss } from "@/lib/tokens.css";
 import { authStorage, type StoredAuth } from "@/lib/authStorage";
 import { WEB_APP_URL } from "@/lib/config";
+import { callBackground } from "@/lib/messages";
 import { SleeperConnect } from "@/components/SleeperConnect";
 import { MyLeagues } from "@/components/MyLeagues";
+import { TeamQuickView } from "@/components/TeamQuickView";
 
 export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null | undefined>(undefined);
@@ -43,7 +45,7 @@ export default function App() {
             <line x1="112" y1="38" x2="70" y2="90" />
           </g>
         </svg>
-        <div style={{ font: "800 15px var(--font-display)", letterSpacing: "0.03em" }}>FOURTH & LONG</div>
+        <div style={{ font: "800 15px var(--font-display)", letterSpacing: "0.03em" }}>4TH & LONG</div>
       </header>
 
       <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
@@ -95,6 +97,25 @@ export default function App() {
               tracks the live regular season. Nothing to flag yet is expected right now, not broken.
             </div>
 
+            <button
+              onClick={() => callBackground({ type: "openDraftBoard" }).catch(() => {})}
+              style={{
+                display: "block",
+                width: "100%",
+                textAlign: "center",
+                padding: "9px 0",
+                borderRadius: 6,
+                border: "1px solid var(--wire)",
+                background: "var(--board-raised)",
+                color: "var(--chalk)",
+                font: "700 13px var(--font-body)",
+                cursor: "pointer",
+              }}
+            >
+              Draft Board
+            </button>
+
+            <TeamQuickView />
             <MyLeagues />
             <SleeperConnect />
 

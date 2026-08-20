@@ -39,6 +39,44 @@ export interface MyLeague {
   season: string;
   espn_league_id: string | null;
   espn_team_id: number | null;
+  autopilot_enabled: boolean;
+}
+
+export interface LeagueRosterPlayer {
+  playerId: string;
+  sleeperPlayerId: string | null;
+  name: string;
+  position: string | null;
+  team: string | null;
+  injuryStatus: string | null;
+  isStarter: boolean;
+  isCloseCall: boolean;
+}
+
+export interface DraftPlanSlot {
+  slotLabel: string;
+  slotOrder: number;
+  eligiblePositions: string[];
+  player: {
+    sleeperPlayerId: string;
+    name: string;
+    team: string | null;
+    position: string | null;
+    currentRank: number | null;
+    verdict: "target" | "sleeper" | "watch" | null;
+  } | null;
+  baselineRank: number | null;
+  trending: "up" | "down" | null;
+  suggestion:
+    | {
+        sleeperPlayerId: string;
+        name: string;
+        team: string | null;
+        position: string;
+        rank: number;
+        verdict: "target" | "sleeper" | "watch";
+      }
+    | null;
 }
 
 // Only ever called from the background service worker — extension pages
@@ -78,8 +116,131 @@ export async function fetchMyLeagues(): Promise<{ leagues: MyLeague[] }> {
   return authedFetch("/api/leagues");
 }
 
+// Checked before a suggestion's Swap/Add button is allowed to actually
+// execute (see SyncedRosterPlan.tsx) — that execution goes straight from
+// the browser to ESPN's API and never touches our backend, so this is the
+// only real checkpoint able to gate it on Auto-Pilot being paid for.
+export async function fetchAutopilotStatus(): Promise<{ entitled: boolean }> {
+  return authedFetch("/api/subscriptions/autopilot-status");
+}
+
+// Backs the popup's quick team-status view (components/TeamQuickView.tsx) —
+// works from any tab, not just an open ESPN page, since it's a normal
+// backend read (same endpoint the web dashboard uses) rather than anything
+// depending on espn-interceptor.content.ts catching a live page fetch.
+export async function fetchLeagueRoster(leagueId: string): Promise<{
+  platform: "sleeper" | "espn";
+  leagueName: string;
+  players: LeagueRosterPlayer[];
+  signalsSeason: string | null;
+  signalsWeek: number | null;
+  signalsSeasonType: string | null;
+}> {
+  return authedFetch(`/api/leagues/${leagueId}/roster`);
+}
+
+// Called only from background.ts's autopilot-enable handler, after the
+// consent page (app/(app)/extension/autopilot-connect) has recorded
+// acceptance — espnS2/swid arrive already read via chrome.cookies, not
+// typed in anywhere. Signed-in only, not subscription-gated — connecting is
+// free (see that route's comment for why); the paid part is automated
+// execution using these credentials, gated separately once it exists.
+export async function enableEspnAutopilot(params: {
+  leagueId: string;
+  teamId: number;
+  season: string;
+  leagueName: string;
+  espnS2: string;
+  swid: string;
+}): Promise<{ id: string }> {
+  return authedFetch("/api/extension/espn-autopilot-connect", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
 export async function fetchDraftBoard(season: string): Promise<{ board: DraftBoardEntry[]; season: string }> {
   return authedFetch(`/api/extension/draft-board?season=${season}`);
+}
+
+export interface AuditLogEntry {
+  actor: "user" | "autopilot";
+  espnLeagueId: string;
+  espnTeamId: number;
+  action: string;
+  requestPayload: unknown;
+  resultStatus: "success" | "error";
+  responsePayload?: unknown;
+  errorMessage?: string;
+}
+
+// Fire-and-forget from the caller's side (see SyncedRosterPlan.tsx) — a
+// logging failure must never block or error out the user's actual roster
+// action, so this rejecting is expected to be swallowed by the caller, not
+// propagated into the UI.
+export async function logAuditEvent(entry: AuditLogEntry): Promise<void> {
+  await authedFetch("/api/extension/audit-log", {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
+}
+
+export interface TeamSignalEvent {
+  sleeperPlayerId: string;
+  name: string;
+  metric: string;
+  metricLabel: string;
+  previousValue: string | null;
+  newValue: string;
+  recordedAt: string;
+}
+
+// Takes sleeperPlayerIds directly (already resolved on the caller's side
+// via roster-flags) rather than a leagueId — same tradeoff roster-flags
+// itself makes, avoiding a second server-side roster lookup for ids the
+// extension already has.
+export async function fetchTeamSignalEvents(sleeperPlayerIds: string[], season: string): Promise<{ events: TeamSignalEvent[] }> {
+  return authedFetch("/api/extension/team-signal-events", {
+    method: "POST",
+    body: JSON.stringify({ sleeperPlayerIds, season }),
+  });
+}
+
+export interface DraftInsightMover {
+  sleeperPlayerId: string;
+  name: string;
+  team: string | null;
+  position: string;
+  currentRank: number;
+  previousRank: number;
+  delta: number;
+}
+
+export async function fetchDraftInsights(
+  season: string
+): Promise<{ movers: DraftInsightMover[]; runsRecorded: number; message?: string; latestRunAt?: string }> {
+  return authedFetch(`/api/extension/draft-insights?season=${season}`);
+}
+
+export async function fetchDraftPlan(
+  leagueId: string,
+  teamId: number,
+  season: string
+): Promise<{ slots: DraftPlanSlot[]; season: string }> {
+  return authedFetch(`/api/extension/draft-plan?leagueId=${leagueId}&teamId=${teamId}&season=${season}`);
+}
+
+export async function assignDraftPlanSlot(params: {
+  leagueId: string;
+  teamId: number;
+  season: string;
+  slotLabel: string;
+  sleeperPlayerId: string | null;
+}): Promise<{ ok: true }> {
+  return authedFetch("/api/extension/draft-plan/assign", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
 }
 
 export async function fetchRecommendation(

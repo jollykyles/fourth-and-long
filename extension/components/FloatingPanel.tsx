@@ -64,7 +64,7 @@ export function FloatingPanel({ platform, title, children }: FloatingPanelProps)
 
       <button
         onClick={() => setOpen((o) => !o)}
-        aria-label="Fourth & Long"
+        aria-label="4th & Long"
         style={{
           width: 44,
           height: 44,
