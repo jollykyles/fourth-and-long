@@ -3,11 +3,32 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { getEspnTeamRosterDetailed } from "@/lib/espn/client";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
-import { postEspnLineupTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
+import { postEspnLineupTransaction, postEspnWaiverTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
+import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeLineupDecisions, type DecisionRosterPlayer } from "@/lib/autopilot/lineupDecisions";
+import { computeWaiverDecisions, type FreeAgentCandidate } from "@/lib/autopilot/waiverDecisions";
+
+// Same-position-only, mirrors SINGLE_POSITION_LINEUP_SLOTS in lib/espn/
+// client.ts and FREE_AGENT_POSITIONS in the dashboard — FLEX (23)
+// deliberately excluded, same reasoning as lineupDecisions.ts: no
+// cross-position legality decoded here.
+// Flip to true once a real successful free-agent-add request has been
+// captured and lib/espn/write.ts's postEspnWaiverTransaction is confirmed
+// correct for a player who isn't actually on waivers (see the comment
+// where this is checked below for the real rejection that caused this).
+const WAIVER_AUTO_EXECUTE_ENABLED = false;
+
+const WAIVER_CHECK_POSITIONS: Array<{ slotId: number; label: string }> = [
+  { slotId: 0, label: "QB" },
+  { slotId: 2, label: "RB" },
+  { slotId: 4, label: "WR" },
+  { slotId: 6, label: "TE" },
+  { slotId: 16, label: "D/ST" },
+  { slotId: 17, label: "K" },
+];
 
 // Vercel's native Cron Jobs (see vercel.json) issue a GET with
 // `Authorization: Bearer $CRON_SECRET` auto-attached — unlike the other
@@ -24,12 +45,12 @@ function isAuthorizedCronRequest(req: Request): boolean {
   return req.headers.get("x-cron-secret") === secret;
 }
 
-// Phase 2: sweeps every autopilot_enabled league, re-checks entitlement,
-// pulls a fresh roster, computes lineup decisions (lib/autopilot/
-// lineupDecisions.ts — same-position bench comparison gated on a "sit"
-// verdict or OUT/INJURY_RESERVE status, never just "any better rank"),
-// and executes each one for real. Waiver claims (Phase 3) aren't wired up
-// yet — this only ever touches ROSTER-type lineup transactions.
+// Sweeps every autopilot_enabled league, re-checks entitlement, pulls a
+// fresh roster, computes lineup decisions (lib/autopilot/lineupDecisions.ts)
+// and waiver decisions (lib/autopilot/waiverDecisions.ts), and executes
+// each. Waiver claims only auto-execute for rotating-priority leagues —
+// see the FAAB branch below for why a FAAB league gets an advisory log
+// entry instead of a real bid.
 //
 // hasActiveAutopilot fails closed in production today regardless of what
 // runs here — AUTOPILOT_PLAN_VARIANT_ID is unset until real billing exists
@@ -124,22 +145,6 @@ export async function GET(req: Request) {
         }))
       );
 
-      if (decisions.length === 0) {
-        await logEspnAction({
-          userId: league.user_id,
-          actor: "autopilot",
-          leagueId: league.id,
-          espnLeagueId: league.espn_league_id,
-          espnTeamId: league.espn_team_id,
-          action: "autopilot_sweep",
-          requestPayload: { scoringPeriodId: detailed.scoringPeriodId },
-          resultStatus: "success",
-          responsePayload: { playerCount: detailed.players.length, decisions: 0 },
-        });
-        results.push({ leagueId: league.id, status: "swept_no_action" });
-        continue;
-      }
-
       let executed = 0;
       for (const decision of decisions) {
         const items: EspnLineupMoveItem[] =
@@ -207,7 +212,150 @@ export async function GET(req: Request) {
         }
       }
 
-      results.push({ leagueId: league.id, status: `swept_${executed}_of_${decisions.length}_executed` });
+      // Waiver decisions run regardless of whether any lineup decision
+      // fired — the two are independent (bench-position quality vs.
+      // starter-position quality), and a league with a perfect lineup can
+      // still have a droppable bench player.
+      const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
+      const freeAgentNames: string[] = [];
+      const rawFreeAgentsByPosition = new Map<string, Awaited<ReturnType<typeof getEspnFreeAgents>>>();
+      for (const { slotId, label } of WAIVER_CHECK_POSITIONS) {
+        const freeAgents = await getEspnFreeAgents(
+          league.espn_league_id,
+          Number(league.season),
+          detailed.scoringPeriodId,
+          slotId,
+          auth
+        );
+        rawFreeAgentsByPosition.set(label, freeAgents);
+        freeAgentNames.push(...freeAgents.map((fa) => fa.name));
+      }
+      const { data: freeAgentCandidates } = await admin
+        .from("players")
+        .select("sleeper_player_id, full_name, nfl_team")
+        .in("full_name", freeAgentNames.length > 0 ? freeAgentNames : [""]);
+      const freeAgentNameTeamIndex = buildNameTeamIndex(
+        Object.fromEntries(
+          (freeAgentCandidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
+        )
+      );
+      for (const [label, freeAgents] of rawFreeAgentsByPosition) {
+        freeAgentsByPosition.set(
+          label,
+          freeAgents.map((fa) => ({
+            espnPlayerId: fa.espnPlayerId,
+            sleeperPlayerId:
+              fa.position === "D/ST" ? (fa.team ?? null) : fa.team ? lookupByNameTeam(freeAgentNameTeamIndex, fa.name, fa.team) : null,
+            position: fa.position,
+          }))
+        );
+      }
+
+      const waiverDecisions = computeWaiverDecisions(
+        roster.filter((p) => !p.isStarter),
+        freeAgentsByPosition,
+        (recommendationRows ?? []).map((r) => ({
+          sleeperPlayerId: r.sleeper_player_id,
+          verdict: r.verdict as "start" | "sit" | "flex-toss-up" | null,
+        })),
+        (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }))
+      );
+
+      let waiversExecuted = 0;
+      for (const decision of waiverDecisions) {
+        const isFaab = detailed.settings.waiverType === "faab";
+        if (isFaab || !WAIVER_AUTO_EXECUTE_ENABLED) {
+          // Two independent reasons a claim stays advisory-only right now:
+          //  - FAAB: no real FAAB claim request has ever been captured/
+          //    confirmed here (see lib/espn/write.ts's
+          //    postEspnWaiverTransaction comment) — guessing a bid amount
+          //    to spend a real budget is the wrong place to break this
+          //    project's real-capture-only rule.
+          //  - Every league (FAAB or not): a real dry run against this
+          //    league hit "Joe Burrow is not on waivers" — ESPN's
+          //    getEspnFreeAgents pool mixes two different player statuses
+          //    (filterStatus: FREEAGENT and WAIVERS) but only the WAIVERS
+          //    shape has ever been captured/confirmed; a true free agent
+          //    needs a different, currently-unconfirmed transaction shape.
+          //    WAIVER_AUTO_EXECUTE_ENABLED stays false until a real
+          //    successful free-agent-add request has been captured, same
+          //    discipline as the FAAB case.
+          await logEspnAction({
+            userId: league.user_id,
+            actor: "autopilot",
+            leagueId: league.id,
+            espnLeagueId: league.espn_league_id,
+            espnTeamId: league.espn_team_id,
+            action: "autopilot_waiver_advisory",
+            requestPayload: { ...decision },
+            resultStatus: "success",
+            responsePayload: {
+              note: isFaab
+                ? "FAAB league — no bid amount modeled, needs manual review."
+                : "Waiver auto-execution is paused pending a confirmed free-agent-add request shape — needs manual review.",
+            },
+          });
+          continue;
+        }
+        try {
+          const result = await postEspnWaiverTransaction(
+            league.espn_league_id,
+            Number(league.season),
+            league.espn_team_id,
+            detailed.scoringPeriodId,
+            decision.addEspnPlayerId,
+            decision.dropEspnPlayerId,
+            auth
+          );
+          // Unlike a ROSTER swap, a WAIVER claim going pending is the
+          // normal, expected outcome (a genuine queued claim processed on
+          // the league's scheduled day) — not an error condition.
+          await logEspnAction({
+            userId: league.user_id,
+            actor: "autopilot",
+            leagueId: league.id,
+            espnLeagueId: league.espn_league_id,
+            espnTeamId: league.espn_team_id,
+            action: "autopilot_waiver_claim",
+            requestPayload: { ...decision },
+            resultStatus: "success",
+            responsePayload: result,
+          });
+          waiversExecuted++;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "ESPN rejected this claim.";
+          await logEspnAction({
+            userId: league.user_id,
+            actor: "autopilot",
+            leagueId: league.id,
+            espnLeagueId: league.espn_league_id,
+            espnTeamId: league.espn_team_id,
+            action: "autopilot_waiver_claim",
+            requestPayload: { ...decision },
+            resultStatus: "error",
+            errorMessage: message,
+          });
+        }
+      }
+
+      if (decisions.length === 0 && waiverDecisions.length === 0) {
+        await logEspnAction({
+          userId: league.user_id,
+          actor: "autopilot",
+          leagueId: league.id,
+          espnLeagueId: league.espn_league_id,
+          espnTeamId: league.espn_team_id,
+          action: "autopilot_sweep",
+          requestPayload: { scoringPeriodId: detailed.scoringPeriodId },
+          resultStatus: "success",
+          responsePayload: { playerCount: detailed.players.length, decisions: 0 },
+        });
+      }
+
+      results.push({
+        leagueId: league.id,
+        status: `swept_lineup_${executed}_of_${decisions.length}_waivers_${waiversExecuted}_of_${waiverDecisions.length}`,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error.";
       await logEspnAction({

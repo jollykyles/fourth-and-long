@@ -52,12 +52,14 @@ export type LineupDecision =
       reason: string;
     };
 
-interface RankLookup {
+// Exported for lib/autopilot/waiverDecisions.ts — same draft-board-rank
+// concept, no reason to rebuild this lookup a second way there.
+export interface RankLookup {
   bySleeperId: Map<string, number>; // sleeper_player_id -> rank
   byPosition: Map<string, Array<{ sleeperPlayerId: string; rank: number }>>;
 }
 
-function buildRankLookup(draftBoard: DraftBoardRank[]): RankLookup {
+export function buildRankLookup(draftBoard: DraftBoardRank[]): RankLookup {
   const bySleeperId = new Map<string, number>();
   const byPosition = new Map<string, Array<{ sleeperPlayerId: string; rank: number }>>();
   for (const entry of draftBoard) {
@@ -70,7 +72,7 @@ function buildRankLookup(draftBoard: DraftBoardRank[]): RankLookup {
   return { bySleeperId, byPosition };
 }
 
-function verdictFor(
+export function verdictFor(
   sleeperPlayerId: string | null,
   recommendations: Map<string, WeeklyRecommendation["verdict"]>
 ): WeeklyRecommendation["verdict"] {

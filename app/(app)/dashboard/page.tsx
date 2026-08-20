@@ -729,6 +729,11 @@ const AUTOPILOT_ACTION_LABELS: Record<string, string> = {
   autopilot_lineup_swap: "⇄ Lineup swap",
   autopilot_lineup_fill: "＋ Filled empty slot",
   autopilot_sweep: "✓ Checked lineup",
+  autopilot_waiver_claim: "＋ Waiver claim submitted",
+  // Not auto-submitted yet — see lib/autopilot/waiverDecisions.ts and the
+  // cron route's WAIVER_AUTO_EXECUTE_ENABLED flag. Still worth showing:
+  // this is Auto-Pilot telling you what it WOULD do.
+  autopilot_waiver_advisory: "💡 Waiver suggestion (needs your review)",
 };
 
 // Phase 1/2 made this data real (audit_log rows under actor:"autopilot")
