@@ -214,9 +214,13 @@ export async function postEspnWaiverTransaction(
 // captured cancellation (two, actually: both of a real pair of pending
 // claims). No items array at all, just relatedTransactionId pointing at
 // the pending transaction's own id. Only confirmed for WAIVER-type
-// pending transactions; ROSTER/LINEUP transactions never go pending in
-// the first place (confirmed throughout this project — they execute
-// instantly or fail), so there's nothing to cancel for that type.
+// pending transactions; every ROSTER/LINEUP capture on hand so far
+// executed instantly or failed outright, never pending, so there's
+// nothing to cancel for that type as far as this project has actually
+// seen. Not airtight enough to build nothing defensively on top of,
+// though — callers of postEspnLineupTransaction (both the dashboard route
+// and the autopilot decision loop) still check result.isPending and
+// recover cleanly instead of assuming it can't happen.
 export async function postEspnCancelTransaction(
   leagueId: string,
   seasonYear: number,
