@@ -257,6 +257,14 @@ export interface EspnFreeAgent {
   team: string | null;
   injuryStatus: string | null;
   percentOwned: number;
+  // ESPN's own kona_player_info status ("FREEAGENT" or "WAIVERS" in every
+  // capture seen so far) — a genuinely uncontested player and one actually
+  // restricted by the league's waiver rules need two different transaction
+  // `type`s to add (see espnWrite.ts's EspnTransactionItem/Body and
+  // SyncedRosterPlan.tsx's handleAddDrop). Confirmed via a real captured
+  // successful add: sending the wrong type gets ESPN's transaction
+  // endpoint to reject it outright ("<player> is not on waivers").
+  status: string;
 }
 
 // kona_player_info's response shape, confirmed against a real captured
@@ -267,6 +275,7 @@ export interface EspnFreeAgent {
 interface EspnFreeAgentResponse {
   players: Array<{
     onTeamId: number;
+    status: string;
     player: {
       id: number;
       fullName: string;
@@ -287,14 +296,15 @@ export function parseEspnFreeAgents(data: EspnFreeAgentResponse): EspnFreeAgent[
     .filter((p) => p.onTeamId === 0)
     .map((p) => {
       const player = p.player;
-      const status = player.injuryStatus;
+      const injuryStatus = player.injuryStatus;
       return {
         espnPlayerId: player.id,
         name: player.fullName,
         position: POSITION_MAP[player.defaultPositionId] ?? `POS_${player.defaultPositionId}`,
         team: proTeamIdToAbbr(player.proTeamId),
-        injuryStatus: status && status !== "ACTIVE" ? status : null,
+        injuryStatus: injuryStatus && injuryStatus !== "ACTIVE" ? injuryStatus : null,
         percentOwned: player.ownership?.percentOwned ?? 0,
+        status: p.status,
       };
     });
 }

@@ -23,7 +23,12 @@ export interface EspnTransactionItem {
 export interface EspnTransactionBody {
   isLeagueManager: boolean;
   teamId: number;
-  type: "ROSTER" | "WAIVER";
+  // FREEAGENT confirmed via a real captured successful add/drop of a truly
+  // uncontested player (espnWrite.ts's WAIVER shape rejects those outright
+  // — ESPN's own error: "<player> is not on waivers"). Same envelope as
+  // WAIVER otherwise, but no bidAmount key at all, not even null — see
+  // SyncedRosterPlan.tsx's handleAddDrop for where the type is chosen.
+  type: "ROSTER" | "WAIVER" | "FREEAGENT";
   memberId: string;
   scoringPeriodId: number;
   executionType: "EXECUTE";

@@ -115,12 +115,12 @@ export function SyncedRosterPlan({
   }
 
   // Shared by handleSwap/handleFill (ROSTER-type, always instant) and
-  // handleAddDrop (WAIVER-type, often goes PENDING — see the branch below
-  // for why that status needs different handling, not just a variant of
-  // the same success path).
+  // handleAddDrop (WAIVER-type, often goes PENDING, or FREEAGENT-type,
+  // confirmed always instant — see the branch below for why PENDING needs
+  // different handling, not just a variant of the same success path).
   async function executeTransaction(
     actionKind: string,
-    transactionType: "ROSTER" | "WAIVER",
+    transactionType: "ROSTER" | "WAIVER" | "FREEAGENT",
     items: EspnTransactionItem[],
     bidAmount: number | null = null
   ) {
@@ -243,14 +243,21 @@ export function SyncedRosterPlan({
     ]);
   }
 
-  // Confirmed against two independent real captured waiver claims: a
-  // single WAIVER-type transaction carrying both an ADD and a DROP item
-  // together, not two separate transactions. bidAmount stays null — this
-  // is a plain-priority-waiver league (no FAAB bid UI seen in either
-  // capture); a real FAAB league would need this to be a real number.
+  // A single transaction carrying both an ADD and a DROP item together,
+  // not two separate transactions — confirmed against real captures of
+  // both cases this branches on. freeAgent.status ("FREEAGENT" or
+  // "WAIVERS", from ESPN's own kona_player_info response) picks which:
+  // sending WAIVER-type for a genuinely uncontested player gets rejected
+  // outright by ESPN ("<player> is not on waivers", confirmed via a real
+  // capture) — they're two different transaction types, not the same one
+  // executing differently. bidAmount stays null for the WAIVER case — this
+  // is a plain-priority-waiver league (no FAAB bid UI seen in any capture);
+  // a real FAAB league would need this to be a real number. FREEAGENT never
+  // sends bidAmount at all, confirmed by its own real capture.
   function handleAddDrop(freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer) {
     setKnownNames((prev) => new Map(prev).set(freeAgent.espnPlayerId, freeAgent.name));
-    return executeTransaction("add_drop", "WAIVER", [
+    const transactionType = freeAgent.status === "FREEAGENT" ? "FREEAGENT" : "WAIVER";
+    return executeTransaction("add_drop", transactionType, [
       { playerId: freeAgent.espnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
       { playerId: drop.espnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
     ]);
