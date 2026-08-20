@@ -69,11 +69,20 @@ interface EspnLeagueResponse {
     name?: string;
     size?: number;
     rosterSettings?: { lineupSlotCounts?: Record<string, number> };
-    // isUsingAcquisitionBudget distinguishes a FAAB league (bid-amount
-    // waivers, not modeled by postEspnWaiverTransaction) from this
-    // project's only confirmed case, rotating priority
-    // (acquisitionType "WAIVERS_TRADITIONAL").
-    acquisitionSettings?: { isUsingAcquisitionBudget?: boolean };
+    // Confirmed against a real mSettings response (a live, non-FAAB test
+    // league) — acquisitionBudget/waiverProcessDays/waiverProcessHour are
+    // all present even when isUsingAcquisitionBudget is false, not FAAB-only
+    // fields.
+    acquisitionSettings?: {
+      // isUsingAcquisitionBudget distinguishes a FAAB league (bid-amount
+      // waivers, not modeled by postEspnWaiverTransaction) from this
+      // project's only confirmed case, rotating priority
+      // (acquisitionType "WAIVERS_TRADITIONAL").
+      isUsingAcquisitionBudget?: boolean;
+      acquisitionBudget?: number;
+      waiverProcessDays?: string[];
+      waiverProcessHour?: number;
+    };
   };
   teams: EspnTeam[];
 }
@@ -202,6 +211,15 @@ export async function getEspnTeamRoster(
 // can't be checked against one single position the same way.
 const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB", 4: "WR", 6: "TE", 16: "D/ST", 17: "K" };
 
+// lineupSlotId is a fixed, platform-wide ESPN enum (not league-specific) —
+// confirmed against a real captured mSettings response where
+// lineupSlotCounts["21"]=1 lined up with BENCH_SLOT_IDS already treating 21
+// as non-starter, and ["23"]=1 lined up with this file's own FLEX-excluded
+// comment above. A league not using IR/FLEX just reports a 0 count for it,
+// same as any other unused slot — these ids are still correct to check for.
+const IR_SLOT_ID = 21;
+const FLEX_SLOT_ID = 23;
+
 export interface EmptyStarterSlot {
   lineupSlotId: number;
   position: string;
@@ -225,10 +243,26 @@ export interface EspnPendingTransaction {
   items: Array<{ espnPlayerId: number; type: string }>;
 }
 
+// No new fetch — every field here comes from the same mSettings view
+// getEspnTeamRosterDetailed already requests. Previously discarded after
+// computing isFaabLeague/lineupSlotCounts inline; broken out so callers can
+// persist a snapshot (see lib/espn/syncLeagueSettings.ts) instead of every
+// consumer re-deriving its own subset.
+export interface EspnLeagueSettingsSummary {
+  waiverType: "faab" | "priority";
+  acquisitionBudget: number | null;
+  waiverProcessDays: string[] | null;
+  waiverProcessHour: number | null;
+  irSlotEnabled: boolean;
+  flexSlotEnabled: boolean;
+  lineupSlotCounts: Record<string, number>;
+}
+
 export interface EspnTeamRosterDetailed {
   players: EspnRosterEntryDetailed[];
   scoringPeriodId: number;
   emptyStarterSlots: EmptyStarterSlot[];
+  settings: EspnLeagueSettingsSummary;
   // Rotating waiver priority, 1 = first — only meaningful when
   // isFaabLeague is false. Confirmed present directly on the team object
   // (team.waiverRank), same response already being parsed.
@@ -293,6 +327,16 @@ export async function getEspnTeamRosterDetailed(
   const team = data.teams.find((t) => t.id === teamId);
   const leagueSize = data.settings?.size ?? null;
   const isFaabLeague = data.settings?.acquisitionSettings?.isUsingAcquisitionBudget ?? true;
+  const lineupSlotCounts = data.settings?.rosterSettings?.lineupSlotCounts ?? {};
+  const settings: EspnLeagueSettingsSummary = {
+    waiverType: isFaabLeague ? "faab" : "priority",
+    acquisitionBudget: data.settings?.acquisitionSettings?.acquisitionBudget ?? null,
+    waiverProcessDays: data.settings?.acquisitionSettings?.waiverProcessDays ?? null,
+    waiverProcessHour: data.settings?.acquisitionSettings?.waiverProcessHour ?? null,
+    irSlotEnabled: (lineupSlotCounts[String(IR_SLOT_ID)] ?? 0) > 0,
+    flexSlotEnabled: (lineupSlotCounts[String(FLEX_SLOT_ID)] ?? 0) > 0,
+    lineupSlotCounts,
+  };
   if (!team?.roster) {
     return {
       players: [],
@@ -303,6 +347,7 @@ export async function getEspnTeamRosterDetailed(
       leagueSize,
       isFaabLeague,
       positionContention: {},
+      settings,
     };
   }
 
@@ -326,7 +371,6 @@ export async function getEspnTeamRosterDetailed(
   // notice one is expected count (league settings) vs. occupied count
   // (entries actually at that lineupSlotId) coming out unequal. Mirrors
   // extension/lib/espnParse.ts's parseEspnRoster exactly.
-  const lineupSlotCounts = data.settings?.rosterSettings?.lineupSlotCounts ?? {};
   const emptyStarterSlots: EmptyStarterSlot[] = [];
   for (const [slotIdStr, position] of Object.entries(SINGLE_POSITION_LINEUP_SLOTS)) {
     const slotId = Number(slotIdStr);
@@ -378,5 +422,6 @@ export async function getEspnTeamRosterDetailed(
     leagueSize,
     isFaabLeague,
     positionContention,
+    settings,
   };
 }
