@@ -25,7 +25,7 @@ export default function LoginPage() {
       setErrorMessage(error.message);
       return;
     }
-    router.push("/leagues/connect");
+    router.push("/dashboard");
     router.refresh();
   }
 

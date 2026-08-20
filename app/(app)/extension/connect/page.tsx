@@ -71,7 +71,7 @@ export default function ExtensionConnectPage() {
         <>
           <h1 className="text-xl font-semibold">Extension not found</h1>
           <p className="mt-2 text-sm text-zinc-500">
-            Install the Fourth &amp; Long extension first, then reopen this page.
+            Install the 4th &amp; Long extension first, then reopen this page.
           </p>
         </>
       )}

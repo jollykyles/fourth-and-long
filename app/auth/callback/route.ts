@@ -12,5 +12,10 @@ export async function GET(req: Request) {
     await supabase.auth.exchangeCodeForSession(code);
   }
 
-  return NextResponse.redirect(`${origin}/leagues/connect`);
+  // /dashboard itself already branches on whether any leagues exist yet
+  // (see app/(app)/dashboard/page.tsx) — pointing here instead of directly
+  // at /leagues/connect means a returning user (e.g. a magic-link/email
+  // re-confirmation hitting this same callback) lands on their roster
+  // instead of being sent through onboarding again.
+  return NextResponse.redirect(`${origin}/dashboard`);
 }
