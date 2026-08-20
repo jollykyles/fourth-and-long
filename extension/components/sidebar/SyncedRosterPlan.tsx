@@ -167,6 +167,19 @@ export function SyncedRosterPlan({
         "Couldn't reach ESPN."
       );
       logAudit(actionKind, items, "success", result);
+      if (result.isPending && transactionType === "ROSTER") {
+        // Confirmed happening when the player being started has already
+        // locked (their game started) — ESPN queues the lineup change
+        // instead of applying it, the same way it queues a waiver claim.
+        // Unlike the WAIVER case below, nothing changed on the roster and
+        // there's no "Pending Moves" section for lineup swaps to land in,
+        // so leaving this row showing success/"Swapped" would be false —
+        // reset to idle instead of leaving the button stuck there until a
+        // manual reload (the bug this replaced).
+        setAction(null);
+        setSwapError("ESPN queued this move instead of applying it — likely because that player's game has already started. Nothing changed on your roster yet.");
+        return;
+      }
       setAction({ espnPlayerIds: actionPlayerIds, phase: "success" });
       if (result.isPending) {
         // A waiver claim doesn't actually change the roster yet — it's
