@@ -13,6 +13,7 @@ const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
 export interface DecisionRosterPlayer {
   espnPlayerId: number;
   sleeperPlayerId: string | null;
+  name: string;
   position: string | null;
   lineupSlotId: number;
   isStarter: boolean;
@@ -39,8 +40,10 @@ export type LineupDecision =
   | {
       kind: "swap";
       starterEspnPlayerId: number;
+      starterName: string;
       starterLineupSlotId: number;
       benchEspnPlayerId: number;
+      benchName: string;
       benchLineupSlotId: number;
       reason: string;
     }
@@ -48,6 +51,7 @@ export type LineupDecision =
       kind: "fill";
       emptySlotLineupId: number;
       benchEspnPlayerId: number;
+      benchName: string;
       benchLineupSlotId: number;
       reason: string;
     };
@@ -125,8 +129,10 @@ export function computeLineupDecisions(
     decisions.push({
       kind: "swap",
       starterEspnPlayerId: starter.espnPlayerId,
+      starterName: starter.name,
       starterLineupSlotId: starter.lineupSlotId,
       benchEspnPlayerId: option.player.espnPlayerId,
+      benchName: option.player.name,
       benchLineupSlotId: option.player.lineupSlotId,
       reason:
         verdict === "sit"
@@ -147,6 +153,7 @@ export function computeLineupDecisions(
       kind: "fill",
       emptySlotLineupId: slot.lineupSlotId,
       benchEspnPlayerId: option.player.espnPlayerId,
+      benchName: option.player.name,
       benchLineupSlotId: option.player.lineupSlotId,
       reason: `Empty starter slot, ranked bench option available (#${option.rank}).`,
     });

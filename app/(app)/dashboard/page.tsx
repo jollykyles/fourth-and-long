@@ -192,6 +192,19 @@ interface AutopilotActivityEntry {
   createdAt: string;
 }
 
+// Mirrors lib/autopilot/waiverDecisions.ts's WaiverDecision exactly — this
+// is that same free decision engine, just displayed instead of executed
+// (see app/api/leagues/[id]/suggestions/route.ts).
+interface WaiverSuggestion {
+  addEspnPlayerId: number;
+  addName: string;
+  addStatus: string;
+  dropEspnPlayerId: number;
+  dropName: string;
+  position: string;
+  reason: string;
+}
+
 function useLeagues() {
   const [leagues, setLeagues] = useState<LeagueSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -305,6 +318,31 @@ function useAutopilotActivity(leagueId: string | null, enabled: boolean) {
   return { entries, error };
 }
 
+// Free for every connected ESPN league (see the route's own doc comment)
+// — `enabled` here is just canExecute (live ESPN season), never `entitled`.
+// Execution itself still checks entitlement separately, same as every
+// other write path on this page.
+function useWaiverSuggestions(leagueId: string | null, enabled: boolean) {
+  const [suggestions, setSuggestions] = useState<WaiverSuggestion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId || !enabled) {
+      setSuggestions(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/suggestions`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setSuggestions(data.waiverDecisions);
+      })
+      .catch(() => setError("Couldn't load waiver suggestions."));
+  }, [leagueId, enabled]);
+
+  return { suggestions, error };
+}
+
 function useDraftBoard(enabled: boolean) {
   const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
   useEffect(() => {
@@ -347,6 +385,7 @@ function DashboardContent() {
     activeLeagueId,
     !!activeLeague?.autopilot_enabled
   );
+  const { suggestions: waiverSuggestions, error: waiverSuggestionsError } = useWaiverSuggestions(activeLeagueId, canExecute);
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -398,25 +437,35 @@ function DashboardContent() {
     }
   }
 
-  async function executeWaiverClaim(freeAgent: EspnFreeAgent, dropPlayer: RosterPlayer | null) {
+  // Primitive params, not full EspnFreeAgent/RosterPlayer objects — shared
+  // by the free-agent browser (which has those full objects in hand) and
+  // WaiverSuggestionsSection (which only ever has the suggestion's own
+  // add/drop ids/names/status, not a full free-agent search result for the
+  // player it's suggesting).
+  async function executeWaiverClaim(
+    addEspnPlayerId: number,
+    addName: string,
+    addStatus: string,
+    dropEspnPlayerId: number | null,
+    dropName?: string
+  ) {
     if (!entitled) {
       router.push("/extension/upgrade");
       return;
     }
     setSwapError(null);
-    setKnownNames((prev) => new Map(prev).set(freeAgent.espnPlayerId, freeAgent.name));
-    const involvedIds = [freeAgent.espnPlayerId, ...(dropPlayer?.espnPlayerId !== null && dropPlayer?.espnPlayerId !== undefined ? [dropPlayer.espnPlayerId] : [])];
+    setKnownNames((prev) => {
+      const next = new Map(prev).set(addEspnPlayerId, addName);
+      return dropName !== undefined && dropEspnPlayerId !== null ? next.set(dropEspnPlayerId, dropName) : next;
+    });
+    const involvedIds = [addEspnPlayerId, ...(dropEspnPlayerId !== null ? [dropEspnPlayerId] : [])];
     setAction({ ids: involvedIds, phase: "busy" });
     try {
       const res = await fetch(`/api/leagues/${activeLeagueId}/waiver-claim`, {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          addEspnPlayerId: freeAgent.espnPlayerId,
-          addStatus: freeAgent.status,
-          dropEspnPlayerId: dropPlayer?.espnPlayerId ?? null,
-        }),
+        body: JSON.stringify({ addEspnPlayerId, addStatus, dropEspnPlayerId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
@@ -676,6 +725,16 @@ function DashboardContent() {
             week={roster?.signalsWeek ?? null}
           />
 
+          {canExecute && (
+            <WaiverSuggestionsSection
+              suggestions={waiverSuggestions}
+              error={waiverSuggestionsError}
+              locked={!entitled}
+              phaseFor={phaseFor}
+              onAdd={(s) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName)}
+            />
+          )}
+
           {canExecute && activeLeagueId && (
             <div ref={freeAgentsRef}>
               <FreeAgentsSection
@@ -692,7 +751,9 @@ function DashboardContent() {
                 leagueSize={roster?.leagueSize ?? null}
                 isFaabLeague={roster?.isFaabLeague ?? true}
                 positionContention={roster?.positionContention ?? {}}
-                onAdd={executeWaiverClaim}
+                onAdd={(freeAgent, dropPlayer) =>
+                  executeWaiverClaim(freeAgent.espnPlayerId, freeAgent.name, freeAgent.status, dropPlayer?.espnPlayerId ?? null, dropPlayer?.name)
+                }
               />
             </div>
           )}
@@ -787,6 +848,60 @@ function AutopilotActivitySection({
               )}
             </li>
           ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// Free for every connected ESPN league (see useWaiverSuggestions/the
+// route's own comment) — the "you should pick this guy up and drop this
+// guy" callout, same free-to-see/paid-to-auto-execute split lineup swap
+// suggestions already have via SuggestionRow. locked only changes what the
+// button does, never whether the suggestion itself is visible.
+function WaiverSuggestionsSection({
+  suggestions,
+  error,
+  locked,
+  phaseFor,
+  onAdd,
+}: {
+  suggestions: WaiverSuggestion[] | null;
+  error: string | null;
+  locked: boolean;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  onAdd: (suggestion: WaiverSuggestion) => void;
+}) {
+  if (error || (suggestions && suggestions.length === 0)) return null;
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+        Waiver suggestions
+      </h2>
+      {!suggestions && <p className="text-sm text-zinc-500">Checking the waiver wire…</p>}
+      {suggestions && suggestions.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {suggestions.map((s) => {
+            const phase = phaseFor(s.addEspnPlayerId);
+            return (
+              <li key={s.addEspnPlayerId} className="flex items-center justify-between gap-2 text-sm">
+                <div className="min-w-0">
+                  <p className="text-zinc-700 dark:text-zinc-300">
+                    ＋ Add <span className="font-medium">{s.addName}</span>, drop{" "}
+                    <span className="font-medium">{s.dropName}</span>
+                  </p>
+                  <p className="text-xs text-zinc-500">{s.reason}</p>
+                </div>
+                <button
+                  onClick={() => onAdd(s)}
+                  disabled={phase !== "idle"}
+                  className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

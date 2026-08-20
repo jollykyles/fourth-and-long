@@ -163,6 +163,29 @@ export async function fetchDraftBoard(season: string): Promise<{ board: DraftBoa
   return authedFetch(`/api/extension/draft-board?season=${season}`);
 }
 
+// Mirrors lib/autopilot/waiverDecisions.ts's WaiverDecision on the web app
+// exactly — same free decision engine (app/api/leagues/[id]/suggestions),
+// same shape, just consumed from the extension instead of the dashboard.
+export interface WaiverSuggestion {
+  addEspnPlayerId: number;
+  addName: string;
+  addStatus: string;
+  dropEspnPlayerId: number;
+  dropName: string;
+  position: string;
+  reason: string;
+}
+
+// Free for every connected ESPN league, same as the web dashboard's
+// identical call — no Auto-Pilot entitlement check on this read, only on
+// the execute side (handleWaiverSuggestion in SyncedRosterPlan.tsx).
+export async function fetchWaiverSuggestions(leagueId: string): Promise<{
+  lineupDecisions: unknown[];
+  waiverDecisions: WaiverSuggestion[];
+}> {
+  return authedFetch(`/api/leagues/${leagueId}/suggestions`);
+}
+
 export interface AuditLogEntry {
   actor: "user" | "autopilot";
   espnLeagueId: string;
