@@ -11,6 +11,7 @@ import {
 } from "@/lib/espn/client";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
+import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
 
 // Common shape both platforms normalize into for the dashboard.
 // espnPlayerId/lineupSlotId are ESPN-only (null for Sleeper) — added so the
@@ -134,6 +135,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       leagueSize = detailed.leagueSize;
       isFaabLeague = detailed.isFaabLeague;
       positionContention = detailed.positionContention;
+
+      await syncLeagueSettingsIfStale(admin, league.id, league.settings_synced_at, detailed.settings);
 
       // Match each ESPN roster player to our global sleeper_player_id by
       // name+team. Scoped to an IN-list of this roster's names (~15-20
