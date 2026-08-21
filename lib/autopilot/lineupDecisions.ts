@@ -11,6 +11,18 @@ import { IR_SLOT_ID } from "@/lib/espn/client";
 // these two specifically mean "not playing this week."
 const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
 
+// Minimum projected-points edge required to swap on projections ALONE
+// (verdict/injury triggers below are qualitative and need no margin — a
+// "sit" call or an injury is real regardless of point spread). Real
+// projections carry real variance; a 0.9-point edge (confirmed live: a
+// real McCaffrey-over-Taylor swap fired on exactly that before this
+// constant existed) is inside normal projection noise, not a genuine
+// signal. Single named constant, not buried in the comparison itself, so
+// it's the one place to change if this should be looser/tighter — see the
+// plan notes for turning this into a real per-league setting instead of a
+// code constant, if that's ever wanted.
+const PROJECTION_SWAP_MARGIN = 2;
+
 export interface DecisionRosterPlayer {
   espnPlayerId: number;
   sleeperPlayerId: string | null;
@@ -19,6 +31,10 @@ export interface DecisionRosterPlayer {
   lineupSlotId: number;
   isStarter: boolean;
   injuryStatus: string | null;
+  // This week's real ESPN projection (see lib/espn/client.ts's
+  // extractProjectedPoints) — null when ESPN hasn't published one yet, not
+  // the same as "projected to score zero."
+  projectedPoints: number | null;
 }
 
 export interface DecisionEmptySlot {
@@ -99,20 +115,33 @@ export function verdictFor(
 // injured bench player from being suggested as the upgrade), and anyone
 // already claimed by an earlier decision in this same pass (one bench
 // player can only cover one gap).
+//
+// Ranked by this week's real ESPN projection when both candidates being
+// compared have one — a week-specific, matchup-aware number beats the
+// static preseason draft-board rank for "who should play this week."
+// Falls back to rank for a player ESPN hasn't projected yet (very early
+// preseason, a bye week) rather than treating a missing projection as
+// worse than any real number.
 function bestBenchOption(
   position: string,
   bench: DecisionRosterPlayer[],
   claimedEspnPlayerIds: Set<number>,
   ranks: RankLookup,
   recommendations: Map<string, WeeklyRecommendation["verdict"]>
-): { player: DecisionRosterPlayer; rank: number } | null {
+): { player: DecisionRosterPlayer; rank: number | null; projectedPoints: number | null } | null {
   const candidates = bench
     .filter((b) => b.position === position && b.sleeperPlayerId && !claimedEspnPlayerIds.has(b.espnPlayerId))
     .filter((b) => verdictFor(b.sleeperPlayerId, recommendations) !== "sit")
     .filter((b) => b.injuryStatus === null || !OUT_INJURY_STATUSES.has(b.injuryStatus))
-    .map((b) => ({ player: b, rank: ranks.bySleeperId.get(b.sleeperPlayerId!) }))
-    .filter((b): b is { player: DecisionRosterPlayer; rank: number } => b.rank !== undefined)
-    .sort((a, b) => a.rank - b.rank);
+    .map((b) => ({ player: b, rank: ranks.bySleeperId.get(b.sleeperPlayerId!) ?? null, projectedPoints: b.projectedPoints }))
+    .filter((b) => b.rank !== null || b.projectedPoints !== null);
+
+  candidates.sort((a, b) => {
+    if (a.projectedPoints !== null && b.projectedPoints !== null) return b.projectedPoints - a.projectedPoints;
+    if (a.projectedPoints !== null) return -1;
+    if (b.projectedPoints !== null) return 1;
+    return (a.rank ?? Infinity) - (b.rank ?? Infinity);
+  });
   return candidates[0] ?? null;
 }
 
@@ -136,14 +165,35 @@ export function computeLineupDecisions(
 
   for (const starter of roster.filter((p) => p.isStarter)) {
     if (!starter.position) continue;
-    const verdict = verdictFor(starter.sleeperPlayerId, recommendations);
-    const isSitCandidate = verdict === "sit" || (starter.injuryStatus !== null && OUT_INJURY_STATUSES.has(starter.injuryStatus));
-    if (!isSitCandidate) continue;
 
     const option = bestBenchOption(starter.position, bench, claimedEspnPlayerIds, ranks, recommendations);
     if (!option) continue;
 
+    const verdict = verdictFor(starter.sleeperPlayerId, recommendations);
+    const isOutInjury = starter.injuryStatus !== null && OUT_INJURY_STATUSES.has(starter.injuryStatus);
+    // A real, week-specific trigger on its own — not just a tiebreaker for
+    // which bench player to swap in — independent of verdict/injury. Gated
+    // by PROJECTION_SWAP_MARGIN (unlike verdict/injury, which need no
+    // margin — those are qualitative, real regardless of point spread).
+    const isProjectionUpgrade =
+      starter.projectedPoints !== null &&
+      option.projectedPoints !== null &&
+      option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
+    if (!(verdict === "sit" || isOutInjury || isProjectionUpgrade)) continue;
+
     claimedEspnPlayerIds.add(option.player.espnPlayerId);
+
+    const pointsClause =
+      option.projectedPoints !== null && starter.projectedPoints !== null
+        ? `${option.player.name} projected ${option.projectedPoints.toFixed(1)} pts vs ${starter.name}'s ${starter.projectedPoints.toFixed(1)} pts this week`
+        : `better-ranked bench option available (#${option.rank})`;
+    const reason =
+      verdict === "sit"
+        ? `Verdict "sit" this week — ${pointsClause}.`
+        : isOutInjury
+          ? `Injury status ${starter.injuryStatus} — ${pointsClause}.`
+          : `${pointsClause.charAt(0).toUpperCase()}${pointsClause.slice(1)}.`;
+
     decisions.push({
       kind: "swap",
       starterEspnPlayerId: starter.espnPlayerId,
@@ -152,10 +202,7 @@ export function computeLineupDecisions(
       benchEspnPlayerId: option.player.espnPlayerId,
       benchName: option.player.name,
       benchLineupSlotId: option.player.lineupSlotId,
-      reason:
-        verdict === "sit"
-          ? `Verdict "sit" this week, better-ranked bench option available (#${option.rank}).`
-          : `Injury status ${starter.injuryStatus}, better-ranked bench option available (#${option.rank}).`,
+      reason,
     });
   }
 
@@ -173,7 +220,10 @@ export function computeLineupDecisions(
       benchEspnPlayerId: option.player.espnPlayerId,
       benchName: option.player.name,
       benchLineupSlotId: option.player.lineupSlotId,
-      reason: `Empty starter slot, ranked bench option available (#${option.rank}).`,
+      reason:
+        option.projectedPoints !== null
+          ? `Empty starter slot — ${option.player.name} projected ${option.projectedPoints.toFixed(1)} pts this week.`
+          : `Empty starter slot, ranked bench option available (#${option.rank}).`,
     });
   }
 
