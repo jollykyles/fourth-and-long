@@ -53,7 +53,11 @@ export function computeWaiverDecisions(
   const decisions: WaiverDecision[] = [];
 
   for (const position of freeAgentsByPosition.keys()) {
-    const positionBench = bench.filter((p) => p.position === position && p.sleeperPlayerId);
+    // droppable === false excludes ESPN's own "Undroppable" players (see
+    // lib/espn/client.ts's EspnRosterEntryDetailed.droppable) — attempting
+    // to drop one would just get rejected by ESPN outright, so they're
+    // never even considered as a drop candidate in the first place.
+    const positionBench = bench.filter((p) => p.position === position && p.sleeperPlayerId && p.droppable);
     if (positionBench.length === 0) continue;
 
     // The single worst-ranked bench player at this position — unranked

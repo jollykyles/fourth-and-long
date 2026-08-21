@@ -58,6 +58,12 @@ interface EspnPlayer {
   // Real prose ESPN writes per player (season-long outlook, not a weekly
   // update) — confirmed present on a real captured roster response.
   seasonOutlook?: string;
+  // false for a small set of elite/highly-owned players a league won't
+  // let anyone drop (ESPN's own "Undroppable" list) — confirmed present
+  // on this same roster response, same field ESPN's own undroppable-list
+  // page reads. Attempting to drop one of these would just get rejected;
+  // this lets the waiver decision engine avoid ever proposing it.
+  droppable?: boolean;
 }
 
 // Picks this week's ESPN-projected fantasy points out of the stats array
@@ -304,6 +310,10 @@ export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
   // null, not 0, when ESPN hasn't published one yet.
   projectedPoints: number | null;
   seasonOutlook: string | null;
+  // False for ESPN's own "Undroppable" players — see EspnPlayer's comment.
+  // Defaults true (droppable) when ESPN omits the field, matching the
+  // field's own apparent default for ordinary players.
+  droppable: boolean;
 }
 
 export interface EspnPendingTransaction {
@@ -435,6 +445,7 @@ export async function getEspnTeamRosterDetailed(
       lineupSlotId: entry.lineupSlotId,
       projectedPoints: extractProjectedPoints(player, seasonYear, data.scoringPeriodId ?? 0),
       seasonOutlook: player.seasonOutlook ?? null,
+      droppable: player.droppable ?? true,
     };
   });
 
