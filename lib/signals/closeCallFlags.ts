@@ -15,7 +15,7 @@ export interface CloseCallResult {
 // supabase/migrations/0005_season_type.sql for why this needs its own
 // column at all (a preseason "week 2" and a regular-season "week 2" are
 // unrelated weeks that happen to share a number).
-const SLEEPER_TO_SCHEMA_SEASON_TYPE: Record<string, string> = { pre: "PRE", regular: "REG", post: "PST" };
+export const SLEEPER_TO_SCHEMA_SEASON_TYPE: Record<string, string> = { pre: "PRE", regular: "REG", post: "PST" };
 
 // Shared by the web dashboard's roster route and the extension's
 // roster-flags route — given a set of already-resolved sleeper_player_ids,

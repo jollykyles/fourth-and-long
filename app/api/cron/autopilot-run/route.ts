@@ -6,6 +6,70 @@ import { IR_SLOT_ID } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
+import { getNflState } from "@/lib/sleeper/client";
+import { SLEEPER_TO_SCHEMA_SEASON_TYPE } from "@/lib/signals/closeCallFlags";
+import { syncPlayers } from "@/lib/players/sync";
+import { refreshWeeklySignals } from "@/lib/signals/refresh";
+import { generateWeeklyRecommendations } from "@/lib/recommendations/generate";
+
+// Feeds the decision engines' "verdict" trigger (lib/autopilot/
+// lineupDecisions.ts's sit/start check) and the sleeper_player_id matching
+// every decision depends on. Confirmed via a real production check: neither
+// of these ever had a schedule anywhere — not in vercel.json, not a GitHub
+// Action, nothing — despite their own route comments already flagging this
+// as an open question ("whatever external caller POSTs x-cron-secret
+// today"). That question was never actually answered; the recommendations
+// table has been empty in production the whole time, meaning the "sit"
+// trigger has never once fired live. Chained here (direct function calls,
+// not a self-fetch — see lib/recommendations/generate.ts's comment on why)
+// so the whole pipeline runs inside the one cron slot this project already
+// has, in the right order, every day this route fires. Best-effort: a
+// failure in any one step must never abort the actual autopilot sweep below
+// it, which is why each is caught independently rather than let to throw.
+async function refreshDecisionInputs(): Promise<void> {
+  let nflState;
+  try {
+    nflState = await getNflState();
+  } catch (err) {
+    console.error("autopilot-run: couldn't resolve current NFL week", err);
+    return;
+  }
+
+  try {
+    await syncPlayers();
+  } catch (err) {
+    console.error("autopilot-run: players sync failed", err);
+  }
+
+  const seasonType = SLEEPER_TO_SCHEMA_SEASON_TYPE[nflState.season_type];
+  // Mirrors lib/signals/closeCallFlags.ts's own choice: nothing meaningful
+  // to refresh outside an active preseason/regular-season week.
+  if (seasonType !== "PRE" && seasonType !== "REG") return;
+
+  const apiKey = process.env.SPORTRADAR_API_KEY;
+  const accessLevel = process.env.SPORTRADAR_ACCESS_LEVEL as "trial" | "production" | undefined;
+  if (apiKey && accessLevel) {
+    try {
+      await refreshWeeklySignals({
+        seasonYear: Number(nflState.season),
+        seasonType,
+        week: nflState.week,
+        sportradarApiKey: apiKey,
+        sportradarAccessLevel: accessLevel,
+      });
+    } catch (err) {
+      console.error("autopilot-run: signals refresh failed", err);
+    }
+  } else {
+    console.error("autopilot-run: Sportradar env vars not configured, skipping signals refresh");
+  }
+
+  try {
+    await generateWeeklyRecommendations({ season: nflState.season, week: nflState.week, seasonType });
+  } catch (err) {
+    console.error("autopilot-run: recommendation generation failed", err);
+  }
+}
 
 // Vercel's native Cron Jobs (see vercel.json) issue a GET with
 // `Authorization: Bearer $CRON_SECRET` auto-attached — unlike the other
@@ -40,6 +104,8 @@ export async function GET(req: Request) {
   if (!isAuthorizedCronRequest(req)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
+
+  await refreshDecisionInputs();
 
   const admin = createAdminClient();
   const { data: leagues, error } = await admin
