@@ -41,6 +41,13 @@ export interface DecisionRosterPlayer {
   // here since DecisionRosterPlayer is the one shared roster-player shape
   // both decision engines read from.
   droppable: boolean;
+  // This player's NFL team has no game this scoringPeriodId — see
+  // lib/espn/client.ts's EspnRosterEntryDetailed.onBye. Distinct from
+  // injuryStatus (a bye-week player is never OUT/INJURY_RESERVE) and from
+  // projectedPoints being null (ESPN omits a projection for other reasons
+  // too, e.g. very early preseason) — this is the one unambiguous signal
+  // that a starter genuinely cannot score this week.
+  onBye: boolean;
 }
 
 export interface DecisionEmptySlot {
@@ -139,6 +146,7 @@ function bestBenchOption(
     .filter((b) => b.position === position && b.sleeperPlayerId && !claimedEspnPlayerIds.has(b.espnPlayerId))
     .filter((b) => verdictFor(b.sleeperPlayerId, recommendations) !== "sit")
     .filter((b) => b.injuryStatus === null || !OUT_INJURY_STATUSES.has(b.injuryStatus))
+    .filter((b) => !b.onBye)
     .map((b) => ({ player: b, rank: ranks.bySleeperId.get(b.sleeperPlayerId!) ?? null, projectedPoints: b.projectedPoints }))
     .filter((b) => b.rank !== null || b.projectedPoints !== null);
 
@@ -185,7 +193,7 @@ export function computeLineupDecisions(
       starter.projectedPoints !== null &&
       option.projectedPoints !== null &&
       option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
-    if (!(verdict === "sit" || isOutInjury || isProjectionUpgrade)) continue;
+    if (!(verdict === "sit" || isOutInjury || starter.onBye || isProjectionUpgrade)) continue;
 
     claimedEspnPlayerIds.add(option.player.espnPlayerId);
 
@@ -198,7 +206,9 @@ export function computeLineupDecisions(
         ? `Verdict "sit" this week — ${pointsClause}.`
         : isOutInjury
           ? `Injury status ${starter.injuryStatus} — ${pointsClause}.`
-          : `${pointsClause.charAt(0).toUpperCase()}${pointsClause.slice(1)}.`;
+          : starter.onBye
+            ? `${starter.name} is on a bye this week — ${pointsClause}.`
+            : `${pointsClause.charAt(0).toUpperCase()}${pointsClause.slice(1)}.`;
 
     decisions.push({
       kind: "swap",

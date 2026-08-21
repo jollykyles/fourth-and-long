@@ -47,6 +47,14 @@ interface EspnPlayerStatEntry {
   seasonId: number;
   appliedTotal?: number;
   appliedTotalCeiling?: number;
+  // Confirmed via a real captured mRoster response taken the moment a
+  // player's team was on a bye: ESPN still emits a statSourceId:1 entry
+  // for the current scoringPeriodId, but with `stats: {}` and
+  // `appliedTotal: 0` — completely empty, not just a low number. A real
+  // (even bad) projection always carries populated stats/appliedStats
+  // keys, so an empty object here is the actual signal ESPN's own site
+  // uses to render "*BYE*", not a guessed proxy.
+  stats?: Record<string, number>;
 }
 
 interface EspnPlayer {
@@ -75,7 +83,22 @@ function extractProjectedPoints(player: EspnPlayer, seasonYear: number, scoringP
   const entry = player.stats?.find(
     (s) => s.statSourceId === 1 && s.seasonId === seasonYear && s.scoringPeriodId === scoringPeriodId
   );
+  if (!entry || isByeWeekStatEntry(entry)) return null;
   return entry?.appliedTotal ?? null;
+}
+
+// See EspnPlayerStatEntry's `stats` comment — an empty stats object on the
+// current week's projection entry is the real bye-week signal, not a
+// guessed heuristic.
+function isByeWeekStatEntry(entry: EspnPlayerStatEntry): boolean {
+  return !entry.stats || Object.keys(entry.stats).length === 0;
+}
+
+function isPlayerOnBye(player: EspnPlayer, seasonYear: number, scoringPeriodId: number): boolean {
+  const entry = player.stats?.find(
+    (s) => s.statSourceId === 1 && s.seasonId === seasonYear && s.scoringPeriodId === scoringPeriodId
+  );
+  return entry !== undefined && isByeWeekStatEntry(entry);
 }
 
 interface EspnRosterEntry {
@@ -100,6 +123,18 @@ interface EspnTeam {
     processDate: number;
     items: Array<{ playerId: number; type: string }>;
   }>;
+  // Confirmed against a real mTransactions2 capture of the league's own
+  // "Transaction Counter" page — this is the exact same per-team object
+  // that page renders, not a derived/approximated count.
+  transactionCounter?: {
+    acquisitions: number;
+    acquisitionBudgetSpent: number;
+    drops: number;
+    trades: number;
+    moveToActive: number;
+    moveToIR: number;
+    matchupAcquisitionTotals?: Record<string, number>;
+  };
 }
 
 interface EspnLeagueResponse {
@@ -121,6 +156,20 @@ interface EspnLeagueResponse {
       acquisitionBudget?: number;
       waiverProcessDays?: string[];
       waiverProcessHour?: number;
+      // Confirmed on the same real mTransactions2 capture as
+      // transactionCounter above, sitting right alongside the
+      // already-parsed fields on the identical acquisitionSettings object
+      // — not a separate fetch. -1 means "no limit" for both; this
+      // league's own capture had both set to -1, confirming the sentinel
+      // rather than assuming it.
+      acquisitionLimit?: number;
+      matchupAcquisitionLimit?: number;
+      // Real observed value: "WAIVERS_TRADITIONAL" for this project's only
+      // confirmed (rotating-priority) league. A FAAB league's value is
+      // still unconfirmed — isUsingAcquisitionBudget remains the one
+      // relied on for that distinction until a FAAB league's own capture
+      // exists.
+      acquisitionType?: string;
     };
   };
   teams: EspnTeam[];
@@ -314,6 +363,11 @@ export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
   // Defaults true (droppable) when ESPN omits the field, matching the
   // field's own apparent default for ordinary players.
   droppable: boolean;
+  // This player's NFL team has no game this scoringPeriodId — see
+  // EspnPlayerStatEntry's `stats` comment for how this is actually
+  // detected. Distinct from injuryStatus; a bye-week player is never
+  // injured. Decision engines must never suggest starting one of these.
+  onBye: boolean;
 }
 
 export interface EspnPendingTransaction {
@@ -336,6 +390,26 @@ export interface EspnLeagueSettingsSummary {
   irSlotEnabled: boolean;
   flexSlotEnabled: boolean;
   lineupSlotCounts: Record<string, number>;
+  // null means unlimited (ESPN's own -1 sentinel) — see acquisitionType's
+  // comment on EspnLeagueResponse for how this was confirmed.
+  acquisitionLimit: number | null;
+  matchupAcquisitionLimit: number | null;
+}
+
+export interface EspnTransactionCounter {
+  acquisitions: number;
+  acquisitionBudgetSpent: number;
+  drops: number;
+  trades: number;
+  moveToActive: number;
+  moveToIR: number;
+  // Keyed by scoring/matchup period id (as a string, matching ESPN's own
+  // key type) — confirmed present as an empty object on a real capture
+  // (no matchup-scoped acquisitions yet that season), not confirmed
+  // populated. This is the field to check against
+  // settings.matchupAcquisitionLimit for a given week; acquisitions above
+  // is the season-cumulative total to check against acquisitionLimit.
+  matchupAcquisitionTotals: Record<string, number>;
 }
 
 export interface EspnTeamRosterDetailed {
@@ -366,6 +440,17 @@ export interface EspnTeamRosterDetailed {
   // this position" is a real, computable proxy for contention risk, not a
   // guess.
   positionContention: Record<string, PositionContention>;
+  // null only when ESPN omits the field entirely (never observed live) —
+  // distinct from settings.acquisitionLimit being null for "no limit".
+  transactionCounter: EspnTransactionCounter | null;
+}
+
+// Converts ESPN's -1 "no limit" sentinel to null, confirmed against this
+// league's own real capture (acquisitionLimit: -1, matchupAcquisitionLimit:
+// -1.0) — never guessed, since a league that actually enforces a limit
+// would show a real positive number instead.
+function normalizeAcquisitionLimit(value: number | undefined): number | null {
+  return value === undefined || value < 0 ? null : value;
 }
 
 export interface PositionContention {
@@ -401,7 +486,7 @@ export async function getEspnTeamRosterDetailed(
   const data = await espnGet<EspnLeagueResponse>(
     leagueId,
     seasonYear,
-    ["mDraftDetail", "mLiveScoring", "mMatchupScore", "mPendingTransactions", "mPositionalRatings", "mRoster", "mSettings", "mTeam", "modular", "mNav"],
+    ["mDraftDetail", "mLiveScoring", "mMatchupScore", "mPendingTransactions", "mPositionalRatings", "mRoster", "mSettings", "mTeam", "mTransactions2", "modular", "mNav"],
     auth
   );
   const team = data.teams.find((t) => t.id === teamId);
@@ -416,6 +501,8 @@ export async function getEspnTeamRosterDetailed(
     irSlotEnabled: (lineupSlotCounts[String(IR_SLOT_ID)] ?? 0) > 0,
     flexSlotEnabled: (lineupSlotCounts[String(FLEX_SLOT_ID)] ?? 0) > 0,
     lineupSlotCounts,
+    acquisitionLimit: normalizeAcquisitionLimit(data.settings?.acquisitionSettings?.acquisitionLimit),
+    matchupAcquisitionLimit: normalizeAcquisitionLimit(data.settings?.acquisitionSettings?.matchupAcquisitionLimit),
   };
   if (!team?.roster) {
     return {
@@ -428,6 +515,7 @@ export async function getEspnTeamRosterDetailed(
       isFaabLeague,
       positionContention: {},
       settings,
+      transactionCounter: normalizeTransactionCounter(team?.transactionCounter),
     };
   }
 
@@ -446,6 +534,7 @@ export async function getEspnTeamRosterDetailed(
       projectedPoints: extractProjectedPoints(player, seasonYear, data.scoringPeriodId ?? 0),
       seasonOutlook: player.seasonOutlook ?? null,
       droppable: player.droppable ?? true,
+      onBye: isPlayerOnBye(player, seasonYear, data.scoringPeriodId ?? 0),
     };
   });
 
@@ -506,5 +595,13 @@ export async function getEspnTeamRosterDetailed(
     isFaabLeague,
     positionContention,
     settings,
+    transactionCounter: normalizeTransactionCounter(team.transactionCounter),
   };
+}
+
+function normalizeTransactionCounter(
+  raw: EspnTeam["transactionCounter"]
+): EspnTransactionCounter | null {
+  if (!raw) return null;
+  return { ...raw, matchupAcquisitionTotals: raw.matchupAcquisitionTotals ?? {} };
 }
