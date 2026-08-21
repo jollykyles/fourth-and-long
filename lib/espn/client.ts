@@ -23,7 +23,7 @@ export interface EspnAuth {
 // the first pass here had QB/WR/TE/K wrong (only RB and D/ST happened to be
 // right) until verified against an actual team (Ja'Marr Chase, Hunter Henry,
 // Jordan Love, Jason Myers all confirmed their real positions against this).
-const POSITION_MAP: Record<number, string> = {
+export const POSITION_MAP: Record<number, string> = {
   1: "QB",
   2: "RB",
   3: "WR",

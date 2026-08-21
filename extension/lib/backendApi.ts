@@ -197,6 +197,21 @@ export interface EspnRecommendation {
   items: Array<{ espnPlayerId: number; name: string; fromLineupSlotId: number; toLineupSlotId: number }>;
 }
 
+// Mirrors lib/espn/matchupContext.ts's PlayerMatchup plus the onBye field
+// lib/autopilot/computeTeamDecisions.ts folds in — see that file's own
+// comment on why the two are computed together (roster/decision logic and
+// this display data must never disagree on which players are on bye).
+// Informational only, same as espnRecommendation above: never blended into
+// the autopilot's own swap trigger, since ESPN's own weekly projection is
+// already matchup-aware.
+export interface PlayerMatchup {
+  espnPlayerId: number;
+  opponentAbbr: string | null;
+  isHome: boolean;
+  rating: { average: number; rank: number } | null;
+  onBye: boolean;
+}
+
 // Free for every connected ESPN league, same as the web dashboard's
 // identical call — no Auto-Pilot entitlement check on this read, only on
 // the execute side (handleWaiverSuggestion/handleIRSuggestion/
@@ -205,12 +220,14 @@ export async function fetchSuggestions(leagueId: string): Promise<{
   waiverDecisions: WaiverSuggestion[];
   irDecisions: IRSuggestion[];
   espnRecommendation: EspnRecommendation | null;
+  matchups: PlayerMatchup[];
 }> {
   const data = await authedFetch(`/api/leagues/${leagueId}/suggestions`);
   return {
     waiverDecisions: data.waiverDecisions,
     irDecisions: (data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"),
     espnRecommendation: data.espnRecommendation,
+    matchups: data.matchups ?? [],
   };
 }
 
