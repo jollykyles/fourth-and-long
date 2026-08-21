@@ -1,0 +1,184 @@
+import { describe, it, expect } from "vitest";
+import { computeWaiverDecisions, type FreeAgentCandidate } from "@/lib/autopilot/waiverDecisions";
+import type { DecisionRosterPlayer } from "@/lib/autopilot/lineupDecisions";
+
+let nextId = 1;
+function benchPlayer(overrides: Partial<DecisionRosterPlayer> = {}): DecisionRosterPlayer {
+  const id = nextId++;
+  return {
+    espnPlayerId: id,
+    sleeperPlayerId: `sleeper-${id}`,
+    name: `Bench ${id}`,
+    position: "RB",
+    lineupSlotId: 20,
+    isStarter: false,
+    injuryStatus: null,
+    projectedPoints: null,
+    droppable: true,
+    onBye: false,
+    gameLocked: false,
+    ...overrides,
+  };
+}
+
+function freeAgent(overrides: Partial<FreeAgentCandidate> = {}): FreeAgentCandidate {
+  const id = nextId++;
+  return {
+    espnPlayerId: id,
+    sleeperPlayerId: `fa-${id}`,
+    name: `FreeAgent ${id}`,
+    position: "RB",
+    status: "FREEAGENT",
+    ...overrides,
+  };
+}
+
+describe("computeWaiverDecisions", () => {
+  it("proposes nothing for a position with no bench players", () => {
+    const decisions = computeWaiverDecisions([], new Map([["RB", [freeAgent()]]]), [], []);
+    expect(decisions).toEqual([]);
+  });
+
+  it("proposes nothing when every bench player at a position is undroppable", () => {
+    const bench = benchPlayer({ droppable: false, sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("claims a free agent that's better ranked than the worst bench player at that position", () => {
+    const worseBench = benchPlayer({ sleeperPlayerId: "worse", name: "WorseBench" });
+    const betterBench = benchPlayer({ sleeperPlayerId: "better", name: "BetterBench" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1", name: "GoodFA" });
+    const decisions = computeWaiverDecisions(
+      [worseBench, betterBench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "worse", position: "RB", rank: 90 },
+        { sleeperPlayerId: "better", position: "RB", rank: 30 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ addName: "GoodFA", dropName: "WorseBench", position: "RB" });
+  });
+
+  it("never proposes dropping a bench player with a 'start' verdict", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [fa]]]),
+      [{ sleeperPlayerId: "b1", verdict: "start" }],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 5 },
+      ]
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("ignores an unranked free agent", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const unrankedFa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [unrankedFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }]
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("does not claim a free agent ranked worse than (or equal to) the drop candidate", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 20 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("claims any ranked free agent when the drop candidate is itself unranked", () => {
+    const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [unrankedBench],
+      new Map([["RB", [fa]]]),
+      [],
+      [{ sleeperPlayerId: "fa1", position: "RB", rank: 90 }]
+    );
+    expect(decisions).toHaveLength(1);
+  });
+
+  it("picks the best-ranked free agent when multiple are available", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const okFa = freeAgent({ sleeperPlayerId: "fa1", name: "OkFA" });
+    const greatFa = freeAgent({ sleeperPlayerId: "fa2", name: "GreatFA" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [okFa, greatFa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 15 },
+        { sleeperPlayerId: "fa2", position: "RB", rank: 5 },
+      ]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].addName).toBe("GreatFA");
+  });
+
+  it("handles multiple positions independently", () => {
+    const rbBench = benchPlayer({ position: "RB", sleeperPlayerId: "rb1" });
+    const wrBench = benchPlayer({ position: "WR", sleeperPlayerId: "wr1" });
+    const rbFa = freeAgent({ position: "RB", sleeperPlayerId: "rbfa" });
+    const wrFa = freeAgent({ position: "WR", sleeperPlayerId: "wrfa" });
+    const decisions = computeWaiverDecisions(
+      [rbBench, wrBench],
+      new Map([
+        ["RB", [rbFa]],
+        ["WR", [wrFa]],
+      ]),
+      [],
+      [
+        { sleeperPlayerId: "rb1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "wr1", position: "WR", rank: 80 },
+        { sleeperPlayerId: "rbfa", position: "RB", rank: 10 },
+        { sleeperPlayerId: "wrfa", position: "WR", rank: 10 },
+      ]
+    );
+    expect(decisions).toHaveLength(2);
+    expect(decisions.map((d) => d.position).sort()).toEqual(["RB", "WR"]);
+  });
+
+  it("passes through the free agent's ESPN status (FREEAGENT vs WAIVERS) unchanged", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1", status: "WAIVERS" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 5 },
+      ]
+    );
+    expect(decisions[0].addStatus).toBe("WAIVERS");
+  });
+});
