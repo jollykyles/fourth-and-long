@@ -260,14 +260,18 @@ export function computeLineupDecisions(
   // handles benching an OUT/INJURY_RESERVE starter if a replacement
   // exists, and moving a starter straight to IR without that intermediate
   // step isn't something this has ever executed or captured).
+  //
+  // Deliberately narrower than OUT_INJURY_STATUSES here: the real captured
+  // IR move was for a player whose injuryStatus was specifically
+  // INJURY_RESERVE, not a plain OUT. Most fantasy platforms restrict the IR
+  // slot to an actual IR designation (a player OUT for one game usually
+  // isn't IR-eligible) — real ESPN leagues would likely reject the
+  // transaction otherwise, so this only proposes the confirmed-working
+  // case rather than assuming OUT behaves the same way.
   if (irSlotCount > 0) {
     let openIRSlots = irSlotCount - bench.filter((p) => p.lineupSlotId === IR_SLOT_ID).length;
     const irEligible = bench.filter(
-      (p) =>
-        p.lineupSlotId !== IR_SLOT_ID &&
-        !claimedEspnPlayerIds.has(p.espnPlayerId) &&
-        p.injuryStatus !== null &&
-        OUT_INJURY_STATUSES.has(p.injuryStatus)
+      (p) => p.lineupSlotId !== IR_SLOT_ID && !claimedEspnPlayerIds.has(p.espnPlayerId) && p.injuryStatus === "INJURY_RESERVE"
     );
     for (const player of irEligible) {
       if (openIRSlots <= 0) break;
