@@ -5,6 +5,7 @@ import { fetchSeasonSnapCounts, trailingSnapShareAverage, type SnapCountSignal }
 import { computeSignalHash } from "@/lib/signals/hash";
 import { diffSignalEvents, writeSignalEvents, type SignalSnapshot } from "@/lib/signals/playerSignalEvents";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { withRetry } from "@/lib/supabase/withRetry";
 
 type SeasonType = "PRE" | "REG" | "PST";
 type PracticeDayColumn = "practice_wed" | "practice_thu" | "practice_fri";
@@ -83,10 +84,15 @@ export async function refreshWeeklySignals(params: {
   const cachedPlayers: { sleeper_player_id: string; full_name: string | null; nfl_team: string | null }[] = [];
   const PAGE_SIZE = 1000;
   for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error } = await admin
-      .from("players")
-      .select("sleeper_player_id, full_name, nfl_team")
-      .range(offset, offset + PAGE_SIZE - 1);
+    // See lib/supabase/withRetry.ts — ~12k players paginated at 1000/page
+    // is the exact shape (many sequential requests to the same host) that
+    // reproduced a transient connection-pool failure in testing.
+    const { data, error } = await withRetry(() =>
+      admin
+        .from("players")
+        .select("sleeper_player_id, full_name, nfl_team")
+        .range(offset, offset + PAGE_SIZE - 1)
+    );
     if (error) throw new Error(`Couldn't load cached players: ${error.message}`);
     if (!data || data.length === 0) break;
     cachedPlayers.push(...data);
