@@ -1,6 +1,6 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { getEspnTeamRosterDetailed, type EspnAuth, type EspnTeamRosterDetailed } from "@/lib/espn/client";
+import { getEspnTeamRosterDetailed, IR_SLOT_ID, type EspnAuth, type EspnTeamRosterDetailed } from "@/lib/espn/client";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
 import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
@@ -83,7 +83,8 @@ export async function computeTeamDecisions(params: {
   }));
   const draftBoard = (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
 
-  const lineupDecisions = computeLineupDecisions(roster, detailed.emptyStarterSlots, recommendations, draftBoard);
+  const irSlotCount = detailed.settings.lineupSlotCounts[String(IR_SLOT_ID)] ?? 0;
+  const lineupDecisions = computeLineupDecisions(roster, detailed.emptyStarterSlots, recommendations, draftBoard, irSlotCount);
 
   const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
   const freeAgentNames: string[] = [];

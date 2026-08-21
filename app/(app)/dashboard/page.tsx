@@ -113,7 +113,8 @@ const BENCH_SLOT_IDS = new Set([20, 21]);
 
 type LineupRequest =
   | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
-  | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number };
+  | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number }
+  | { kind: "moveToIR"; benchEspnPlayerId: number };
 
 interface BoardLookup {
   bySleeperId: Map<string, DraftBoardEntry>;
@@ -202,6 +203,17 @@ interface WaiverSuggestion {
   dropEspnPlayerId: number;
   dropName: string;
   position: string;
+  reason: string;
+}
+
+// The "moveToIR" case of lib/autopilot/lineupDecisions.ts's LineupDecision
+// — the only kind surfaced here as a suggestion; "swap"/"fill" already
+// have a free suggestion UI via SuggestionRow/findSuggestion below, this
+// would just duplicate it.
+interface IRSuggestion {
+  kind: "moveToIR";
+  benchEspnPlayerId: number;
+  benchName: string;
   reason: string;
 }
 
@@ -322,25 +334,31 @@ function useAutopilotActivity(leagueId: string | null, enabled: boolean) {
 // — `enabled` here is just canExecute (live ESPN season), never `entitled`.
 // Execution itself still checks entitlement separately, same as every
 // other write path on this page.
-function useWaiverSuggestions(leagueId: string | null, enabled: boolean) {
-  const [suggestions, setSuggestions] = useState<WaiverSuggestion[] | null>(null);
+function useSuggestions(leagueId: string | null, enabled: boolean) {
+  const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
+  const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!leagueId || !enabled) {
-      setSuggestions(null);
+      setWaiverSuggestions(null);
+      setIRSuggestions(null);
       return;
     }
     fetch(`/api/leagues/${leagueId}/suggestions`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
-        if (data.error) setError(data.error);
-        else setSuggestions(data.waiverDecisions);
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        setWaiverSuggestions(data.waiverDecisions);
+        setIRSuggestions((data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"));
       })
-      .catch(() => setError("Couldn't load waiver suggestions."));
+      .catch(() => setError("Couldn't load suggestions."));
   }, [leagueId, enabled]);
 
-  return { suggestions, error };
+  return { waiverSuggestions, irSuggestions, error };
 }
 
 function useDraftBoard(enabled: boolean) {
@@ -385,7 +403,11 @@ function DashboardContent() {
     activeLeagueId,
     !!activeLeague?.autopilot_enabled
   );
-  const { suggestions: waiverSuggestions, error: waiverSuggestionsError } = useWaiverSuggestions(activeLeagueId, canExecute);
+  const {
+    waiverSuggestions,
+    irSuggestions,
+    error: suggestionsError,
+  } = useSuggestions(activeLeagueId, canExecute);
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -726,9 +748,19 @@ function DashboardContent() {
           />
 
           {canExecute && (
+            <IRSuggestionsSection
+              suggestions={irSuggestions}
+              error={suggestionsError}
+              locked={!entitled}
+              phaseFor={phaseFor}
+              onMove={(s) => executeLineupMove({ kind: "moveToIR", benchEspnPlayerId: s.benchEspnPlayerId }, [s.benchEspnPlayerId])}
+            />
+          )}
+
+          {canExecute && (
             <WaiverSuggestionsSection
               suggestions={waiverSuggestions}
-              error={waiverSuggestionsError}
+              error={suggestionsError}
               locked={!entitled}
               phaseFor={phaseFor}
               onAdd={(s) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName)}
@@ -859,6 +891,54 @@ function AutopilotActivitySection({
 // guy" callout, same free-to-see/paid-to-auto-execute split lineup swap
 // suggestions already have via SuggestionRow. locked only changes what the
 // button does, never whether the suggestion itself is visible.
+// Free for every connected ESPN league, same split as WaiverSuggestionsSection
+// below — the execute button locks, the suggestion itself never does.
+function IRSuggestionsSection({
+  suggestions,
+  error,
+  locked,
+  phaseFor,
+  onMove,
+}: {
+  suggestions: IRSuggestion[] | null;
+  error: string | null;
+  locked: boolean;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  onMove: (suggestion: IRSuggestion) => void;
+}) {
+  if (error || (suggestions && suggestions.length === 0)) return null;
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-amber-200 bg-amber-50/50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/30">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">IR suggestions</h2>
+      {!suggestions && <p className="text-sm text-zinc-500">Checking for injured bench players…</p>}
+      {suggestions && suggestions.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {suggestions.map((s) => {
+            const phase = phaseFor(s.benchEspnPlayerId);
+            return (
+              <li key={s.benchEspnPlayerId} className="flex items-center justify-between gap-2 text-sm">
+                <div className="min-w-0">
+                  <p className="text-zinc-700 dark:text-zinc-300">
+                    Move <span className="font-medium">{s.benchName}</span> to IR
+                  </p>
+                  <p className="text-xs text-zinc-500">{s.reason}</p>
+                </div>
+                <button
+                  onClick={() => onMove(s)}
+                  disabled={phase !== "idle"}
+                  className="shrink-0 rounded-full bg-amber-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {locked ? "🔒 Upgrade" : phase === "busy" ? "Moving…" : phase === "success" ? "✓ Moved" : "Move to IR"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function WaiverSuggestionsSection({
   suggestions,
   error,

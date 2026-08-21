@@ -5,12 +5,16 @@ import { sendEspnTransaction } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
 
 const POSITION_ORDER = ["QB", "RB", "WR", "TE", "D/ST", "K"];
 const SEASON = String(new Date().getFullYear());
+// Mirrors lib/espn/client.ts's IR_SLOT_ID exactly — confirmed via a real
+// captured move-to-IR/back-to-bench/back-to-IR sequence (a plain LINEUP
+// item, same as any other lineup move, just targeting this slot).
+const IR_SLOT_ID = 21;
 
 interface BoardLookup {
   bySleeperId: Map<string, DraftBoardEntry>;
@@ -82,11 +86,12 @@ export function SyncedRosterPlan({
   // no "assume yes while we wait" path, only "assume no until confirmed."
   const [entitled, setEntitled] = useState<boolean | null>(null);
   // Free for every connected ESPN league (see the route's own comment) —
-  // unlike `entitled`, this never gates whether the suggestion is fetched
-  // or shown, only whether handleWaiverSuggestion's button actually
-  // executes it.
+  // unlike `entitled`, this never gates whether a suggestion is fetched or
+  // shown, only whether handleWaiverSuggestion/handleIRSuggestion's button
+  // actually executes it.
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
-  const [waiverSuggestionsError, setWaiverSuggestionsError] = useState<string | null>(null);
+  const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
+  const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
 
   useEffect(() => {
     withTimeout(
@@ -105,12 +110,15 @@ export function SyncedRosterPlan({
   useEffect(() => {
     if (!leagueId) return;
     withTimeout(
-      callBackground<{ waiverDecisions: WaiverSuggestion[] }>({ type: "backend:waiverSuggestions", leagueId }),
+      callBackground<{ waiverDecisions: WaiverSuggestion[]; irDecisions: IRSuggestion[] }>({ type: "backend:suggestions", leagueId }),
       10000,
       "Couldn't reach 4th & Long's servers."
     )
-      .then((data) => setWaiverSuggestions(data.waiverDecisions))
-      .catch((err) => setWaiverSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
+      .then((data) => {
+        setWaiverSuggestions(data.waiverDecisions);
+        setIRSuggestions(data.irDecisions);
+      })
+      .catch((err) => setSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
   }, [leagueId]);
 
   // Best-effort, never lets a logging failure surface as if the roster
@@ -257,6 +265,21 @@ export function SyncedRosterPlan({
   function handleFill(emptySlot: EmptyStarterSlot, bench: SyncedRosterPlayer) {
     return executeTransaction("lineup_fill", "ROSTER", [
       { playerId: bench.espnPlayerId, type: "LINEUP", fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: emptySlot.lineupSlotId },
+    ]);
+  }
+
+  // The suggestion only carries the player's id/name/reason, not their
+  // current lineupSlotId (the web app's equivalent route re-fetches fresh
+  // from ESPN server-side instead of trusting a client-supplied slot id —
+  // this write path has no backend round-trip to do that in, so it looks
+  // the player up in `players`, which useEspnRoster keeps live from actual
+  // ESPN interception, same trust level as handleSwap/handleFill's own
+  // already-resolved bench objects).
+  function handleIRSuggestion(suggestion: IRSuggestion) {
+    const bench = players.find((p) => p.espnPlayerId === suggestion.benchEspnPlayerId);
+    if (!bench) return setSwapError("Your roster changed — reload and try again.");
+    return executeTransaction("lineup_move_to_ir", "ROSTER", [
+      { playerId: bench.espnPlayerId, type: "LINEUP", fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: IR_SLOT_ID },
     ]);
   }
 
@@ -419,7 +442,24 @@ export function SyncedRosterPlan({
         </section>
       )}
 
-      {waiverSuggestionsError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{waiverSuggestionsError}</p>}
+      {suggestionsError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{suggestionsError}</p>}
+      {irSuggestions && irSuggestions.length > 0 && (
+        <section>
+          <h3 style={sectionHeaderStyle}>IR SUGGESTIONS</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {irSuggestions.map((s) => (
+              <IRSuggestionRow
+                key={s.benchEspnPlayerId}
+                suggestion={s}
+                phase={phaseFor(s.benchEspnPlayerId)}
+                locked={!entitled}
+                onExecute={() => handleIRSuggestion(s)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       {waiverSuggestions && waiverSuggestions.length > 0 && (
         <section>
           <h3 style={sectionHeaderStyle}>WAIVER SUGGESTIONS</h3>
@@ -679,6 +719,49 @@ function RowShell({ phase, children }: { phase: "idle" | "busy" | "success"; chi
     >
       {children}
     </div>
+  );
+}
+
+// Free for every connected ESPN league, same split as WaiverSuggestionRow
+// below.
+function IRSuggestionRow({
+  suggestion,
+  phase,
+  locked,
+  onExecute,
+}: {
+  suggestion: IRSuggestion;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute: () => void;
+}) {
+  return (
+    <RowShell phase={phase}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: "var(--chalk)", fontSize: 13, fontWeight: 600 }}>Move {suggestion.benchName} to IR</div>
+          <div style={{ color: "var(--chalk-dim)", fontSize: 11, marginTop: 1 }}>{suggestion.reason}</div>
+        </div>
+        <button
+          onClick={onExecute}
+          disabled={phase !== "idle"}
+          style={{
+            flexShrink: 0,
+            padding: "5px 10px",
+            borderRadius: 6,
+            border: locked ? "1px solid var(--wire)" : "none",
+            background: locked ? "transparent" : phase === "success" ? SUCCESS_COLOR : "var(--accent-o)",
+            color: locked ? "var(--chalk-dim)" : "var(--board)",
+            font: "700 11px var(--font-body)",
+            cursor: phase === "idle" ? "pointer" : "default",
+            transition: "background 200ms ease, transform 200ms ease",
+            transform: phase === "success" ? "scale(1.06)" : "scale(1)",
+          }}
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? "Moving…" : phase === "success" ? "✓ Moved" : "Move to IR"}
+        </button>
+      </div>
+    </RowShell>
   );
 }
 

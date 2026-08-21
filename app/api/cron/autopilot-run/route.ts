@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { postEspnLineupTransaction, postEspnWaiverTransaction, postEspnFreeAgentTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
+import { IR_SLOT_ID } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
@@ -82,8 +83,11 @@ export async function GET(req: Request) {
                 { playerId: decision.starterEspnPlayerId, fromLineupSlotId: decision.starterLineupSlotId, toLineupSlotId: decision.benchLineupSlotId },
                 { playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: decision.starterLineupSlotId },
               ]
-            : [{ playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: decision.emptySlotLineupId }];
-        const action = decision.kind === "swap" ? "autopilot_lineup_swap" : "autopilot_lineup_fill";
+            : decision.kind === "fill"
+              ? [{ playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: decision.emptySlotLineupId }]
+              : [{ playerId: decision.benchEspnPlayerId, fromLineupSlotId: decision.benchLineupSlotId, toLineupSlotId: IR_SLOT_ID }];
+        const action =
+          decision.kind === "swap" ? "autopilot_lineup_swap" : decision.kind === "fill" ? "autopilot_lineup_fill" : "autopilot_lineup_ir";
 
         try {
           const result = await postEspnLineupTransaction(
