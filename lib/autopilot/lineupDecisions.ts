@@ -48,6 +48,12 @@ export interface DecisionRosterPlayer {
   // too, e.g. very early preseason) — this is the one unambiguous signal
   // that a starter genuinely cannot score this week.
   onBye: boolean;
+  // This player's NFL game has already kicked off — see
+  // lib/espn/client.ts's EspnRosterEntryDetailed.gameLocked. ESPN rejects
+  // any lineup transaction touching a locked player outright, so this is
+  // a hard stop on both sides of a swap, not a preference like the
+  // filters above.
+  gameLocked: boolean;
 }
 
 export interface DecisionEmptySlot {
@@ -147,6 +153,7 @@ function bestBenchOption(
     .filter((b) => verdictFor(b.sleeperPlayerId, recommendations) !== "sit")
     .filter((b) => b.injuryStatus === null || !OUT_INJURY_STATUSES.has(b.injuryStatus))
     .filter((b) => !b.onBye)
+    .filter((b) => !b.gameLocked)
     .map((b) => ({ player: b, rank: ranks.bySleeperId.get(b.sleeperPlayerId!) ?? null, projectedPoints: b.projectedPoints }))
     .filter((b) => b.rank !== null || b.projectedPoints !== null);
 
@@ -179,6 +186,9 @@ export function computeLineupDecisions(
 
   for (const starter of roster.filter((p) => p.isStarter)) {
     if (!starter.position) continue;
+    // A locked starter's game has already kicked off — ESPN would reject
+    // benching them outright, so there's nothing to decide here at all.
+    if (starter.gameLocked) continue;
 
     const option = bestBenchOption(starter.position, bench, claimedEspnPlayerIds, ranks, recommendations);
     if (!option) continue;
