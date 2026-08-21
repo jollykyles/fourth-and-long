@@ -176,14 +176,30 @@ export interface WaiverSuggestion {
   reason: string;
 }
 
+// The "moveToIR" case of the web app's LineupDecision — the only kind
+// surfaced here as a suggestion; "swap"/"fill" already have a free
+// suggestion UI via SuggestionAction/findSuggestion in
+// SyncedRosterPlan.tsx, this would just duplicate it.
+export interface IRSuggestion {
+  kind: "moveToIR";
+  benchEspnPlayerId: number;
+  benchName: string;
+  reason: string;
+}
+
 // Free for every connected ESPN league, same as the web dashboard's
 // identical call — no Auto-Pilot entitlement check on this read, only on
-// the execute side (handleWaiverSuggestion in SyncedRosterPlan.tsx).
-export async function fetchWaiverSuggestions(leagueId: string): Promise<{
-  lineupDecisions: unknown[];
+// the execute side (handleWaiverSuggestion/handleIRSuggestion in
+// SyncedRosterPlan.tsx).
+export async function fetchSuggestions(leagueId: string): Promise<{
   waiverDecisions: WaiverSuggestion[];
+  irDecisions: IRSuggestion[];
 }> {
-  return authedFetch(`/api/leagues/${leagueId}/suggestions`);
+  const data = await authedFetch(`/api/leagues/${leagueId}/suggestions`);
+  return {
+    waiverDecisions: data.waiverDecisions,
+    irDecisions: (data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"),
+  };
 }
 
 export interface AuditLogEntry {

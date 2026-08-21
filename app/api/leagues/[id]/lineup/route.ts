@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
-import { getEspnTeamRosterDetailed } from "@/lib/espn/client";
+import { getEspnTeamRosterDetailed, IR_SLOT_ID } from "@/lib/espn/client";
 import { postEspnLineupTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 
@@ -22,13 +22,15 @@ import { logEspnAction } from "@/lib/audit/logEspnAction";
 // slot ids at all.
 type LineupRequest =
   | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
-  | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number };
+  | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number }
+  | { kind: "moveToIR"; benchEspnPlayerId: number };
 
 function isLineupRequest(body: unknown): body is LineupRequest {
   if (typeof body !== "object" || body === null) return false;
   const b = body as Record<string, unknown>;
   if (b.kind === "swap") return typeof b.starterEspnPlayerId === "number" && typeof b.benchEspnPlayerId === "number";
   if (b.kind === "fill") return typeof b.emptySlotLineupId === "number" && typeof b.benchEspnPlayerId === "number";
+  if (b.kind === "moveToIR") return typeof b.benchEspnPlayerId === "number";
   return false;
 }
 
@@ -92,7 +94,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         { playerId: starter.espnPlayerId, fromLineupSlotId: starter.lineupSlotId, toLineupSlotId: bench.lineupSlotId },
         { playerId: bench.espnPlayerId, fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: starter.lineupSlotId },
       ];
-    } else {
+    } else if (body.kind === "fill") {
       const bench = fresh.players.find((p) => p.espnPlayerId === body.benchEspnPlayerId);
       if (!bench || bench.isStarter) {
         return NextResponse.json({ error: "Your roster changed — reload and try again." }, { status: 409 });
@@ -102,9 +104,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return NextResponse.json({ error: "That slot isn't empty anymore." }, { status: 409 });
       }
       items = [{ playerId: bench.espnPlayerId, fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: body.emptySlotLineupId }];
+    } else {
+      // Confirmed via a real captured move-to-IR/back-to-bench/back-to-IR
+      // sequence — a plain LINEUP item, same as swap/fill, just targeting
+      // IR_SLOT_ID (see lib/espn/client.ts).
+      const bench = fresh.players.find((p) => p.espnPlayerId === body.benchEspnPlayerId);
+      if (!bench || bench.isStarter || bench.lineupSlotId === IR_SLOT_ID) {
+        return NextResponse.json({ error: "Your roster changed — reload and try again." }, { status: 409 });
+      }
+      items = [{ playerId: bench.espnPlayerId, fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: IR_SLOT_ID }];
     }
 
-    const action = body.kind === "swap" ? "lineup_swap" : "lineup_fill";
+    const action = body.kind === "swap" ? "lineup_swap" : body.kind === "fill" ? "lineup_fill" : "lineup_move_to_ir";
     try {
       const result = await postEspnLineupTransaction(
         league.espn_league_id,

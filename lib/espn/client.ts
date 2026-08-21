@@ -217,7 +217,11 @@ const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB",
 // as non-starter, and ["23"]=1 lined up with this file's own FLEX-excluded
 // comment above. A league not using IR/FLEX just reports a 0 count for it,
 // same as any other unused slot — these ids are still correct to check for.
-const IR_SLOT_ID = 21;
+// Exported for lib/autopilot/lineupDecisions.ts — confirmed instant and
+// reversible via a real captured move-to-IR/back-to-bench/back-to-IR
+// sequence (a plain ROSTER/LINEUP transaction, same as any other lineup
+// move, just targeting this slot id).
+export const IR_SLOT_ID = 21;
 const FLEX_SLOT_ID = 23;
 
 export interface EmptyStarterSlot {
