@@ -12,6 +12,15 @@ import { syncPlayers } from "@/lib/players/sync";
 import { refreshWeeklySignals } from "@/lib/signals/refresh";
 import { generateWeeklyRecommendations } from "@/lib/recommendations/generate";
 
+// Vercel's default function timeout (10s on Hobby) is well under what this
+// route now actually takes — confirmed live: syncing the ~12k-player cache
+// alone took ~11s in testing, before signals/recommendations/the per-league
+// sweep even start. 60 is the Hobby-plan ceiling; a genuinely larger sweep
+// (many leagues, many close calls needing a Claude call) could still exceed
+// even this and needs revisiting if that happens, but this closes the gap
+// between what the route now does and what Vercel was ever told to allow it.
+export const maxDuration = 60;
+
 // Feeds the decision engines' "verdict" trigger (lib/autopilot/
 // lineupDecisions.ts's sit/start check) and the sleeper_player_id matching
 // every decision depends on. Confirmed via a real production check: neither
