@@ -197,6 +197,35 @@ export async function getEspnLeagueTeams(
   };
 }
 
+// Every team's roster is present in the same mRoster response, not just
+// the requesting team's — already relied on elsewhere (see
+// positionContention in getEspnTeamRosterDetailed, which reads every
+// OTHER team's roster.entries from this identical fetch). This is that
+// same fact used for a different purpose: resolving a raw ESPN player id
+// or team id from the league activity feed (lib/espn/activity.ts) to a
+// name, without a second fetch. Only covers players currently on a
+// roster — a player dropped long enough ago to be a true free agent
+// again, or never on any roster this session has seen, falls back to a
+// numeric label at the call site, same as every other "can't resolve
+// this id" case in this codebase.
+export async function getEspnLeagueDirectory(
+  leagueId: string,
+  seasonYear: number,
+  auth: EspnAuth
+): Promise<{ teamNames: Map<number, string>; playerNames: Map<number, string> }> {
+  const data = await espnGet<EspnLeagueResponse>(leagueId, seasonYear, ["mTeam", "mSettings", "mRoster"], auth);
+
+  const teamNames = new Map<number, string>();
+  const playerNames = new Map<number, string>();
+  for (const team of data.teams) {
+    teamNames.set(team.id, team.name);
+    for (const entry of team.roster?.entries ?? []) {
+      playerNames.set(entry.playerId, entry.playerPoolEntry.player.fullName);
+    }
+  }
+  return { teamNames, playerNames };
+}
+
 export interface EspnRosterPlayer {
   name: string;
   position: string;

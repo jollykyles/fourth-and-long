@@ -202,6 +202,30 @@ export async function fetchSuggestions(leagueId: string): Promise<{
   };
 }
 
+// Mirrors lib/espn/activity.ts's LeagueActivityEntry (plus resolved
+// names, added server-side in the route) exactly.
+export interface LeagueActivityEntry {
+  topicId: string;
+  date: string;
+  type: string;
+  messageTypeId: number;
+  label: string | null;
+  espnPlayerId: number | null;
+  toTeamId: number | null;
+  fromTeamId: number | null;
+  isSystemGenerated: boolean;
+  playerName: string | null;
+  toTeamName: string | null;
+  fromTeamName: string | null;
+}
+
+// League-wide — every team's adds/drops/processed waiver claims, not just
+// this user's own. Free, same as fetchSuggestions: reads ESPN's own
+// already-public-to-the-league data, nothing this product decided.
+export async function fetchLeagueActivity(leagueId: string): Promise<{ entries: LeagueActivityEntry[] }> {
+  return authedFetch(`/api/leagues/${leagueId}/activity?days=14`);
+}
+
 export interface AuditLogEntry {
   actor: "user" | "autopilot";
   espnLeagueId: string;

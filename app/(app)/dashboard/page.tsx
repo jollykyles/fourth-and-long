@@ -330,6 +330,48 @@ function useAutopilotActivity(leagueId: string | null, enabled: boolean) {
   return { entries, error };
 }
 
+// Mirrors lib/espn/activity.ts's LeagueActivityEntry (plus resolved
+// names, added server-side in the route) exactly.
+interface LeagueActivityEntry {
+  topicId: string;
+  date: string;
+  type: string;
+  messageTypeId: number;
+  label: string | null;
+  espnPlayerId: number | null;
+  toTeamId: number | null;
+  fromTeamId: number | null;
+  isSystemGenerated: boolean;
+  playerName: string | null;
+  toTeamName: string | null;
+  fromTeamName: string | null;
+}
+
+// League-wide, not just this user's team — every connected ESPN league,
+// free (see the route's own comment: this reads ESPN's own
+// already-public-to-the-league data, nothing this product decided or
+// executed).
+function useLeagueActivity(leagueId: string | null, enabled: boolean) {
+  const [entries, setEntries] = useState<LeagueActivityEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId || !enabled) {
+      setEntries(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/activity?days=14`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setEntries(data.entries);
+      })
+      .catch(() => setError("Couldn't load league activity."));
+  }, [leagueId, enabled]);
+
+  return { entries, error };
+}
+
 // Free for every connected ESPN league (see the route's own doc comment)
 // — `enabled` here is just canExecute (live ESPN season), never `entitled`.
 // Execution itself still checks entitlement separately, same as every
@@ -408,6 +450,7 @@ function DashboardContent() {
     irSuggestions,
     error: suggestionsError,
   } = useSuggestions(activeLeagueId, canExecute);
+  const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -643,6 +686,7 @@ function DashboardContent() {
       {activeLeague?.autopilot_enabled && (
         <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
       )}
+      {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
 
       {rosterError && <p className="text-sm text-red-600">{rosterError}</p>}
       {swapError && <p className="text-sm text-red-600">{swapError}</p>}
@@ -878,6 +922,48 @@ function AutopilotActivitySection({
               {entry.resultStatus === "success" && entry.action === "autopilot_sweep" && !entry.reason && (
                 <p className="mt-0.5 text-xs text-zinc-500">No changes needed.</p>
               )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function activityLine(entry: LeagueActivityEntry): string {
+  if (entry.label === "add") return `＋ ${entry.playerName} added${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  if (entry.label === "drop") return `− ${entry.playerName} dropped${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  if (entry.label === "waiver processed") {
+    // fromTeamId 0 is ESPN's "no team" sentinel (the free-agent pool), not
+    // a real team — confirmed the same convention transaction responses
+    // elsewhere already use, so it's left out of the line rather than
+    // shown as a nonsense "Team #0".
+    return `↻ ${entry.playerName} claimed off waivers${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  }
+  return `League activity (type ${entry.messageTypeId})`;
+}
+
+// League-wide — every team's adds/drops/processed waiver claims, not just
+// this user's own (AutopilotActivitySection above is this user's own
+// audit_log). Reads ESPN's own "Recent Activity" feed directly — see
+// lib/espn/activity.ts's own comment on exactly which message types are
+// labeled with confidence vs shown as a generic, honestly-unlabeled
+// fallback line rather than a guessed one.
+function LeagueActivitySection({ entries, error }: { entries: LeagueActivityEntry[] | null; error: string | null }) {
+  if (error) return null;
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">League activity</h2>
+      {!entries && <p className="text-sm text-zinc-500">Loading…</p>}
+      {entries && entries.length === 0 && <p className="text-sm text-zinc-500">Nothing in the last 14 days.</p>}
+      {entries && entries.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {entries.map((entry, i) => (
+            <li key={`${entry.topicId}-${i}`} className="flex items-center justify-between gap-2 text-sm">
+              <span className={entry.label ? "text-zinc-700 dark:text-zinc-300" : "text-zinc-400 dark:text-zinc-500"}>
+                {activityLine(entry)}
+              </span>
+              <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{formatProcessDate(entry.date)}</span>
             </li>
           ))}
         </ul>
