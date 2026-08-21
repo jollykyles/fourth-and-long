@@ -5,7 +5,7 @@ import { sendEspnTransaction } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
 
@@ -92,6 +92,10 @@ export function SyncedRosterPlan({
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  // League-wide (every team's moves, not just this one) — see
+  // backendApi.ts's fetchLeagueActivity comment.
+  const [leagueActivity, setLeagueActivity] = useState<LeagueActivityEntry[] | null>(null);
+  const [leagueActivityError, setLeagueActivityError] = useState<string | null>(null);
 
   useEffect(() => {
     withTimeout(
@@ -119,6 +123,17 @@ export function SyncedRosterPlan({
         setIRSuggestions(data.irDecisions);
       })
       .catch((err) => setSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
+  }, [leagueId]);
+
+  useEffect(() => {
+    if (!leagueId) return;
+    withTimeout(
+      callBackground<{ entries: LeagueActivityEntry[] }>({ type: "backend:leagueActivity", leagueId }),
+      10000,
+      "Couldn't reach 4th & Long's servers."
+    )
+      .then((data) => setLeagueActivity(data.entries))
+      .catch((err) => setLeagueActivityError(err instanceof Error ? err.message : "Something went wrong."));
   }, [leagueId]);
 
   // Best-effort, never lets a logging failure surface as if the roster
@@ -477,6 +492,25 @@ export function SyncedRosterPlan({
         </section>
       )}
 
+      {leagueActivityError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{leagueActivityError}</p>}
+      {leagueActivity && leagueActivity.length > 0 && (
+        <section>
+          <h3 style={sectionHeaderStyle}>LEAGUE ACTIVITY</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {leagueActivity.map((entry, i) => (
+              <div key={`${entry.topicId}-${i}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: entry.label ? "var(--chalk)" : "var(--chalk-dim)", fontSize: 12 }}>
+                  {leagueActivityLine(entry)}
+                </span>
+                <span style={{ flexShrink: 0, color: "var(--chalk-dim)", fontSize: 10 }}>
+                  {new Date(entry.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {leagueId && espnSeasonId && scoringPeriodId !== null && (
         <section>
           <h3 style={sectionHeaderStyle}>FREE AGENTS</h3>
@@ -600,6 +634,16 @@ function formatProcessDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+// Mirrors the web dashboard's identical activityLine function — same
+// three confirmed message types, same honest fallback for anything else
+// (see lib/espn/activity.ts's own comment on what's actually confirmed).
+function leagueActivityLine(entry: LeagueActivityEntry): string {
+  if (entry.label === "add") return `＋ ${entry.playerName} added${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  if (entry.label === "drop") return `− ${entry.playerName} dropped${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  if (entry.label === "waiver processed") return `↻ ${entry.playerName} claimed off waivers${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
+  return `League activity (type ${entry.messageTypeId})`;
 }
 
 const SUCCESS_COLOR = "#7FB8A0"; // same muted green SyncedRosterPlan's own VERDICT_COLOR-equivalent ("sleeper") used to use — kept consistent with the rest of this file's palette rather than introducing a new one.
