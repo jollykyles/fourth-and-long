@@ -2,10 +2,9 @@ import { defineConfig } from "wxt";
 
 // See https://wxt.dev/api/config.html
 //
-// Backend host is localhost:3000 for now (matches the web app's current
-// dev-only deployment state — no production domain yet). Swap every
-// localhost:3000 reference here for the real domain once the web app is
-// deployed.
+// Backend host is 4thandlong.gg (see lib/config.ts's WEB_APP_URL) —
+// localhost:3000 stays listed alongside it purely for local dev against a
+// dev server, never used by a real packaged build.
 export default defineConfig({
   modules: ["@wxt-dev/module-react"],
   manifest: {
@@ -36,10 +35,11 @@ export default defineConfig({
       "https://lm-api-writes.fantasy.espn.com/*",
       "https://sleeper.com/*",
       "https://api.sleeper.app/*",
+      "https://4thandlong.gg/*",
       "http://localhost:3000/*",
     ],
     externally_connectable: {
-      matches: ["http://localhost/*", "http://localhost:3000/*"],
+      matches: ["https://4thandlong.gg/*", "http://localhost/*", "http://localhost:3000/*"],
     },
   },
 });
