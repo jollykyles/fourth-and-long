@@ -71,6 +71,7 @@ export async function computeTeamDecisions(params: {
     lineupSlotId: p.lineupSlotId,
     isStarter: p.isStarter,
     injuryStatus: p.injuryStatus,
+    projectedPoints: p.projectedPoints,
   }));
 
   const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([

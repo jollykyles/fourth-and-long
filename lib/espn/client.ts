@@ -32,11 +32,44 @@ const POSITION_MAP: Record<number, string> = {
   16: "D/ST",
 };
 
+// Confirmed via a real captured mRoster response: `stats` carries one entry
+// per (statSourceId, scoringPeriodId, seasonId) combination this player has
+// data for — season totals, prior-season totals, AND this week's real ESPN
+// projection all mixed into the same flat array, distinguished only by
+// these three fields. statSourceId 1 = ESPN's own projection, 0 = actual
+// results — this codebase never guessed at that mapping, it's read
+// directly off a live response where source 1 rows carried a
+// current/future scoringPeriodId with realistic-looking projected fantasy
+// totals and source 0 rows carried already-played weeks.
+interface EspnPlayerStatEntry {
+  statSourceId: number;
+  scoringPeriodId: number;
+  seasonId: number;
+  appliedTotal?: number;
+  appliedTotalCeiling?: number;
+}
+
 interface EspnPlayer {
   fullName: string;
   defaultPositionId: number;
   proTeamId: number;
   injuryStatus?: string; // "ACTIVE" | "QUESTIONABLE" | "DOUBTFUL" | "OUT" | "INJURY_RESERVE"
+  stats?: EspnPlayerStatEntry[];
+  // Real prose ESPN writes per player (season-long outlook, not a weekly
+  // update) — confirmed present on a real captured roster response.
+  seasonOutlook?: string;
+}
+
+// Picks this week's ESPN-projected fantasy points out of the stats array
+// above. Returns null rather than 0 when absent (no projection yet, e.g.
+// very early preseason) — a missing projection and "projected to score
+// zero" are different things, callers need to tell them apart rather than
+// silently treating an absence as a real (bad) projection.
+function extractProjectedPoints(player: EspnPlayer, seasonYear: number, scoringPeriodId: number): number | null {
+  const entry = player.stats?.find(
+    (s) => s.statSourceId === 1 && s.seasonId === seasonYear && s.scoringPeriodId === scoringPeriodId
+  );
+  return entry?.appliedTotal ?? null;
 }
 
 interface EspnRosterEntry {
@@ -238,6 +271,10 @@ export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
   // say exactly which slot a player is moving from/to, not just "starter or
   // not."
   lineupSlotId: number;
+  // This week's ESPN-projected fantasy points — see extractProjectedPoints.
+  // null, not 0, when ESPN hasn't published one yet.
+  projectedPoints: number | null;
+  seasonOutlook: string | null;
 }
 
 export interface EspnPendingTransaction {
@@ -367,6 +404,8 @@ export async function getEspnTeamRosterDetailed(
       injuryStatus: status && status !== "ACTIVE" ? status : null,
       isStarter: !BENCH_SLOT_IDS.has(entry.lineupSlotId),
       lineupSlotId: entry.lineupSlotId,
+      projectedPoints: extractProjectedPoints(player, seasonYear, data.scoringPeriodId ?? 0),
+      seasonOutlook: player.seasonOutlook ?? null,
     };
   });
 
