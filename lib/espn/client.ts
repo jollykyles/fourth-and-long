@@ -103,7 +103,12 @@ function isPlayerOnBye(player: EspnPlayer, seasonYear: number, scoringPeriodId: 
 
 interface EspnRosterEntry {
   playerId: number;
-  playerPoolEntry: { player: EspnPlayer };
+  // lineupLocked sits on playerPoolEntry itself, a sibling of `player`, not
+  // nested inside it — confirmed directly against a real captured roster
+  // response (every entry there carried it at this exact path). True once
+  // that player's NFL game has kicked off; ESPN rejects any lineup move
+  // touching a locked player outright.
+  playerPoolEntry: { player: EspnPlayer; lineupLocked?: boolean };
   lineupSlotId: number;
 }
 
@@ -368,6 +373,12 @@ export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
   // detected. Distinct from injuryStatus; a bye-week player is never
   // injured. Decision engines must never suggest starting one of these.
   onBye: boolean;
+  // True once this player's own NFL game has kicked off — see
+  // EspnRosterEntry's comment. A locked starter can no longer be benched;
+  // a locked bench player can no longer be started. ESPN rejects either
+  // outright, so decision engines must treat this as a hard stop, not
+  // just a preference.
+  gameLocked: boolean;
 }
 
 export interface EspnPendingTransaction {
@@ -535,6 +546,7 @@ export async function getEspnTeamRosterDetailed(
       seasonOutlook: player.seasonOutlook ?? null,
       droppable: player.droppable ?? true,
       onBye: isPlayerOnBye(player, seasonYear, data.scoringPeriodId ?? 0),
+      gameLocked: entry.playerPoolEntry.lineupLocked ?? false,
     };
   });
 
