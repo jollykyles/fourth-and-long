@@ -19,6 +19,16 @@ interface RosterPlayer {
   injuryStatus: string | null;
   isStarter: boolean;
   isCloseCall: boolean;
+  onBye: boolean;
+  gameLocked: boolean;
+  matchup: PlayerMatchup | null;
+}
+
+interface PlayerMatchup {
+  espnPlayerId: number;
+  opponentAbbr: string | null;
+  isHome: boolean;
+  rating: { average: number; rank: number } | null;
 }
 
 interface EmptyStarterSlot {
@@ -1598,9 +1608,23 @@ function PlayerRow({
           <span className="font-medium">{player.name}</span>
           <span className="ml-2 text-zinc-500">
             {player.position} {player.team ? `· ${player.team}` : ""}
+            {player.matchup?.opponentAbbr && (
+              <>
+                {" "}
+                · {player.matchup.isHome ? "vs" : "@"} {player.matchup.opponentAbbr}
+                {player.matchup.rating && (
+                  <> ({player.matchup.rating.average.toFixed(1)} pts/gm allowed to {player.position}, rank #{player.matchup.rating.rank})</>
+                )}
+              </>
+            )}
           </span>
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          {player.onBye && (
+            <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+              BYE
+            </span>
+          )}
           {player.injuryStatus && (
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
               {player.injuryStatus}

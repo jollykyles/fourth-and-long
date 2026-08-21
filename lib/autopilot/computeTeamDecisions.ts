@@ -4,6 +4,9 @@ import { getEspnTeamRosterDetailed, IR_SLOT_ID, type EspnAuth, type EspnTeamRost
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
 import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
 import { getEspnLineupRecommendation, type EspnLineupRecommendation } from "@/lib/espn/recommendations";
+import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
+import { getEspnPositionAgainstOpponent } from "@/lib/espn/positionAgainstOpponent";
+import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn/matchupContext";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision } from "@/lib/autopilot/lineupDecisions";
 import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision } from "@/lib/autopilot/waiverDecisions";
@@ -46,6 +49,13 @@ export interface TeamDecisions {
   // cron, a deliberate choice pending a real decision on how much to
   // trust a second, independent decision source for unattended execution.
   espnRecommendation: NamedEspnRecommendation | null;
+  // Also informational only, deliberately not folded into
+  // lineupDecisions' swap trigger — ESPN's own weekly projectedPoints
+  // (already the primary decision signal) is itself matchup-aware, so
+  // stacking this on top would double-count opponent strength rather than
+  // add a genuinely new signal. Real value here is explaining WHY a
+  // projection looks the way it does to a human reading the suggestion.
+  matchups: Array<PlayerMatchup & { onBye: boolean }>;
 }
 
 // The one place "what should this team's lineup/waivers look like right
@@ -70,6 +80,16 @@ export async function computeTeamDecisions(params: {
   const detailed = await getEspnTeamRosterDetailed(espnLeagueId, seasonYear, espnTeamId, auth);
   await syncLeagueSettingsIfStale(admin, leagueRowId, settingsSyncedAt, detailed.settings);
 
+  // Both public/unauthenticated and independent of this team's roster —
+  // fetched in parallel rather than after. A failure in either must never
+  // take down the whole computation (this is informational/best-effort
+  // enrichment, not core decision data), so each falls back to an empty
+  // result rather than throwing.
+  const [schedules, positionAgainstOpponent] = await Promise.all([
+    getEspnProTeamSchedules(seasonYear).catch(() => null),
+    getEspnPositionAgainstOpponent(espnLeagueId, seasonYear, auth).catch(() => null),
+  ]);
+
   const seasonStr = String(seasonYear);
 
   // Match each ESPN roster player to our global sleeper_player_id by
@@ -85,6 +105,13 @@ export async function computeTeamDecisions(params: {
   const nameTeamIndex = buildNameTeamIndex(
     Object.fromEntries((candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );
+  // Computed once per player and reused for both roster (feeds the decision
+  // engines) and matchups (feeds the free suggestions API/UI) — the two
+  // must never disagree on whether a given player is on bye.
+  const onByeByEspnPlayerId = new Map(
+    detailed.players.map((p) => [p.espnPlayerId, resolveOnBye(p.proTeamId, detailed.scoringPeriodId, schedules, p.onBye)])
+  );
+
   const roster: DecisionRosterPlayer[] = detailed.players.map((p) => ({
     espnPlayerId: p.espnPlayerId,
     sleeperPlayerId: p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(nameTeamIndex, p.name, p.team) : null,
@@ -95,8 +122,13 @@ export async function computeTeamDecisions(params: {
     injuryStatus: p.injuryStatus,
     projectedPoints: p.projectedPoints,
     droppable: p.droppable,
-    onBye: p.onBye,
+    onBye: onByeByEspnPlayerId.get(p.espnPlayerId) ?? p.onBye,
     gameLocked: p.gameLocked,
+  }));
+
+  const matchups: TeamDecisions["matchups"] = detailed.players.map((p) => ({
+    ...buildPlayerMatchup(p, detailed.scoringPeriodId, schedules, positionAgainstOpponent),
+    onBye: onByeByEspnPlayerId.get(p.espnPlayerId) ?? p.onBye,
   }));
 
   const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([
@@ -164,5 +196,5 @@ export async function computeTeamDecisions(params: {
       }
     : null;
 
-  return { detailed, lineupDecisions, waiverDecisions, espnRecommendation };
+  return { detailed, lineupDecisions, waiverDecisions, espnRecommendation, matchups };
 }

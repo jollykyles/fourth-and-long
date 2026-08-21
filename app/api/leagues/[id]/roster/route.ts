@@ -9,6 +9,9 @@ import {
   type EspnPendingTransaction,
   type PositionContention,
 } from "@/lib/espn/client";
+import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
+import { getEspnPositionAgainstOpponent } from "@/lib/espn/positionAgainstOpponent";
+import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn/matchupContext";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
@@ -28,6 +31,11 @@ interface RosterPlayer {
   injuryStatus: string | null;
   isStarter: boolean;
   isCloseCall: boolean;
+  // ESPN-only — false/null for Sleeper, which has no equivalent write path
+  // (and so no autopilot decisions) to explain these against.
+  onBye: boolean;
+  gameLocked: boolean;
+  matchup: PlayerMatchup | null;
 }
 
 interface BasePlayer {
@@ -40,6 +48,9 @@ interface BasePlayer {
   team: string | null;
   injuryStatus: string | null;
   isStarter: boolean;
+  onBye: boolean;
+  gameLocked: boolean;
+  matchup: PlayerMatchup | null;
 }
 
 // Given a persisted league id, loads it and fetches the live roster for
@@ -114,6 +125,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           team: p.team,
           injuryStatus: p.injury_status,
           isStarter: roster.starters?.includes(p.player_id) ?? false,
+          onBye: false,
+          gameLocked: false,
+          matchup: null,
         }));
     } else if (league.platform === "espn") {
       const auth = {
@@ -121,12 +135,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         swid: decryptSecret(league.espn_swid_encrypted),
       };
       const seasonYear = Number(league.season);
-      const detailed = await getEspnTeamRosterDetailed(
-        league.espn_league_id,
-        seasonYear,
-        league.espn_team_id,
-        auth
-      );
+      const [detailed, schedules, positionAgainstOpponent] = await Promise.all([
+        getEspnTeamRosterDetailed(league.espn_league_id, seasonYear, league.espn_team_id, auth),
+        // Public/unauthenticated and best-effort — see
+        // lib/espn/matchupContext.ts's own comment on why a failure here
+        // must never take down the whole roster read.
+        getEspnProTeamSchedules(seasonYear).catch(() => null),
+        getEspnPositionAgainstOpponent(league.espn_league_id, seasonYear, auth).catch(() => null),
+      ]);
       const rosterPlayers = detailed.players;
       scoringPeriodId = detailed.scoringPeriodId;
       emptyStarterSlots = detailed.emptyStarterSlots;
@@ -170,6 +186,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         lineupSlotId: p.lineupSlotId,
         name: p.name,
         position: p.position,
+        onBye: resolveOnBye(p.proTeamId, detailed.scoringPeriodId, schedules, p.onBye),
+        gameLocked: p.gameLocked,
+        matchup: buildPlayerMatchup(p, detailed.scoringPeriodId, schedules, positionAgainstOpponent),
         team: p.team,
         injuryStatus: p.injuryStatus,
         isStarter: p.isStarter,

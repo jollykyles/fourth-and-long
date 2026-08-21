@@ -36,7 +36,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       espnS2: decryptSecret(league.espn_s2_encrypted),
       swid: decryptSecret(league.espn_swid_encrypted),
     };
-    const { lineupDecisions, waiverDecisions, espnRecommendation } = await computeTeamDecisions({
+    const { lineupDecisions, waiverDecisions, espnRecommendation, matchups } = await computeTeamDecisions({
       admin,
       leagueRowId: league.id,
       settingsSyncedAt: league.settings_synced_at,
@@ -48,7 +48,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     // Live, per-user state (a suggestion should stop appearing the moment
     // it's acted on) — never safe to cache, same discipline as .../roster.
     return NextResponse.json(
-      { lineupDecisions, waiverDecisions, espnRecommendation },
+      { lineupDecisions, waiverDecisions, espnRecommendation, matchups },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

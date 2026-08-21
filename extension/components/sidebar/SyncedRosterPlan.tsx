@@ -5,7 +5,7 @@ import { sendEspnTransaction } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import { FREE_AGENT_POSITIONS } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
@@ -100,6 +100,11 @@ export function SyncedRosterPlan({
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
   const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
+  // Keyed by espnPlayerId — bye-week and weekly-matchup context, same data
+  // the web dashboard's roster view shows, merged onto this sidebar's
+  // live-scraped roster rows (see RosterPlayerRow's matchup prop) rather
+  // than duplicated into a second roster fetch.
+  const [matchupByEspnPlayerId, setMatchupByEspnPlayerId] = useState<Map<number, PlayerMatchup>>(new Map());
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   // League-wide (every team's moves, not just this one) — see
   // backendApi.ts's fetchLeagueActivity comment.
@@ -123,7 +128,12 @@ export function SyncedRosterPlan({
   useEffect(() => {
     if (!leagueId) return;
     withTimeout(
-      callBackground<{ waiverDecisions: WaiverSuggestion[]; irDecisions: IRSuggestion[]; espnRecommendation: EspnRecommendation | null }>({
+      callBackground<{
+        waiverDecisions: WaiverSuggestion[];
+        irDecisions: IRSuggestion[];
+        espnRecommendation: EspnRecommendation | null;
+        matchups: PlayerMatchup[];
+      }>({
         type: "backend:suggestions",
         leagueId,
       }),
@@ -134,6 +144,7 @@ export function SyncedRosterPlan({
         setWaiverSuggestions(data.waiverDecisions);
         setIRSuggestions(data.irDecisions);
         setEspnRecommendation(data.espnRecommendation);
+        setMatchupByEspnPlayerId(new Map(data.matchups.map((m) => [m.espnPlayerId, m])));
       })
       .catch((err) => setSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
   }, [leagueId]);
@@ -449,6 +460,7 @@ export function SyncedRosterPlan({
                 player={p}
                 entry={p.sleeperPlayerId ? lookup.bySleeperId.get(p.sleeperPlayerId) : undefined}
                 suggestion={suggestion}
+                matchup={matchupByEspnPlayerId.get(p.espnPlayerId)}
                 phase={phaseFor(p.espnPlayerId)}
                 locked={!entitled}
                 onExecute={suggestion?.source === "bench" ? () => handleSwap(p, suggestion.benchPlayer) : undefined}
@@ -480,6 +492,7 @@ export function SyncedRosterPlan({
                 key={`${p.sleeperPlayerId ?? p.name}-${i}`}
                 player={p}
                 entry={p.sleeperPlayerId ? lookup.bySleeperId.get(p.sleeperPlayerId) : undefined}
+                matchup={matchupByEspnPlayerId.get(p.espnPlayerId)}
                 phase={phaseFor(p.espnPlayerId)}
                 locked={!entitled}
               />
@@ -694,6 +707,7 @@ function RosterPlayerRow({
   player,
   entry,
   suggestion,
+  matchup,
   phase,
   locked,
   onExecute,
@@ -701,6 +715,7 @@ function RosterPlayerRow({
   player: SyncedRosterPlayer;
   entry: DraftBoardEntry | undefined;
   suggestion?: Suggestion | null;
+  matchup?: PlayerMatchup;
   phase: "idle" | "busy" | "success";
   locked: boolean;
   onExecute?: () => void;
@@ -737,7 +752,28 @@ function RosterPlayerRow({
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 1 }}>
         <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>
           {player.position} {player.team ? `· ${player.team}` : ""}
+          {matchup?.opponentAbbr && (
+            <>
+              {" "}
+              · {matchup.isHome ? "vs" : "@"} {matchup.opponentAbbr}
+              {matchup.rating && ` (${matchup.rating.average.toFixed(1)} pts/gm allowed to ${player.position}, rank #${matchup.rating.rank})`}
+            </>
+          )}
         </span>
+        {matchup?.onBye && (
+          <span
+            style={{
+              font: "700 9px var(--font-body)",
+              letterSpacing: "0.04em",
+              color: "var(--chalk-dim)",
+              border: "1px solid var(--wire)",
+              borderRadius: 4,
+              padding: "1px 4px",
+            }}
+          >
+            BYE
+          </span>
+        )}
         {player.injuryStatus && (
           <span
             style={{
