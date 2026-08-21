@@ -5,8 +5,9 @@ import { sendEspnTransaction } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
+import { FREE_AGENT_POSITIONS } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
 
 const POSITION_ORDER = ["QB", "RB", "WR", "TE", "D/ST", "K"];
@@ -15,6 +16,13 @@ const SEASON = String(new Date().getFullYear());
 // captured move-to-IR/back-to-bench/back-to-IR sequence (a plain LINEUP
 // item, same as any other lineup move, just targeting this slot).
 const IR_SLOT_ID = 21;
+// Bench(20)/IR(21) added on top of FREE_AGENT_POSITIONS's starter-only
+// slots — mirrors the web dashboard's identical helper.
+function lineupSlotLabel(slotId: number): string {
+  if (slotId === 20) return "Bench";
+  if (slotId === IR_SLOT_ID) return "IR";
+  return FREE_AGENT_POSITIONS.find((p) => p.slotId === slotId)?.label ?? `slot ${slotId}`;
+}
 
 interface BoardLookup {
   bySleeperId: Map<string, DraftBoardEntry>;
@@ -91,6 +99,7 @@ export function SyncedRosterPlan({
   // actually executes it.
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
+  const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   // League-wide (every team's moves, not just this one) — see
   // backendApi.ts's fetchLeagueActivity comment.
@@ -114,13 +123,17 @@ export function SyncedRosterPlan({
   useEffect(() => {
     if (!leagueId) return;
     withTimeout(
-      callBackground<{ waiverDecisions: WaiverSuggestion[]; irDecisions: IRSuggestion[] }>({ type: "backend:suggestions", leagueId }),
+      callBackground<{ waiverDecisions: WaiverSuggestion[]; irDecisions: IRSuggestion[]; espnRecommendation: EspnRecommendation | null }>({
+        type: "backend:suggestions",
+        leagueId,
+      }),
       10000,
       "Couldn't reach 4th & Long's servers."
     )
       .then((data) => {
         setWaiverSuggestions(data.waiverDecisions);
         setIRSuggestions(data.irDecisions);
+        setEspnRecommendation(data.espnRecommendation);
       })
       .catch((err) => setSuggestionsError(err instanceof Error ? err.message : "Something went wrong."));
   }, [leagueId]);
@@ -298,6 +311,24 @@ export function SyncedRosterPlan({
     ]);
   }
 
+  // ESPN's own recommendation (see backendApi.ts's EspnRecommendation) can
+  // bundle several moves in one transaction (confirmed: a real capture had
+  // 3). Same re-check-against-live-roster discipline as handleIRSuggestion
+  // — the recommendation's own fromLineupSlotId is a moment-old snapshot,
+  // not trusted directly.
+  function handleEspnRecommendation(recommendation: EspnRecommendation) {
+    const items: EspnTransactionItem[] = [];
+    for (const move of recommendation.items) {
+      const player = players.find((p) => p.espnPlayerId === move.espnPlayerId);
+      if (!player || player.lineupSlotId !== move.fromLineupSlotId) {
+        setSwapError("Your roster changed — reload and try again.");
+        return;
+      }
+      items.push({ playerId: player.espnPlayerId, type: "LINEUP", fromLineupSlotId: player.lineupSlotId, toLineupSlotId: move.toLineupSlotId });
+    }
+    return executeTransaction("lineup_espn_recommendation", "ROSTER", items);
+  }
+
   // A single transaction carrying both an ADD and a DROP item together,
   // not two separate transactions — confirmed against real captures of
   // both cases this branches on. freeAgent.status ("FREEAGENT" or
@@ -458,6 +489,17 @@ export function SyncedRosterPlan({
       )}
 
       {suggestionsError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{suggestionsError}</p>}
+      {espnRecommendation && (
+        <section>
+          <h3 style={sectionHeaderStyle}>ESPN RECOMMENDS</h3>
+          <EspnRecommendationCard
+            recommendation={espnRecommendation}
+            phase={phaseFor(espnRecommendation.items[0]?.espnPlayerId ?? -1)}
+            locked={!entitled}
+            onExecute={() => handleEspnRecommendation(espnRecommendation)}
+          />
+        </section>
+      )}
       {irSuggestions && irSuggestions.length > 0 && (
         <section>
           <h3 style={sectionHeaderStyle}>IR SUGGESTIONS</h3>
@@ -663,6 +705,29 @@ function RosterPlayerRow({
   locked: boolean;
   onExecute?: () => void;
 }) {
+  const [newsExpanded, setNewsExpanded] = useState(false);
+  const [news, setNews] = useState<PlayerNewsItem[] | null | undefined>(undefined);
+  const [newsLoading, setNewsLoading] = useState(false);
+
+  // ESPN's own real news feed (backendApi.ts's PlayerNewsItem) — a
+  // different data source from the draft-board suggestion above, kept
+  // visually separate. Only "Rotowire"-type items shown — the endpoint
+  // also mixes in long-form article content, not a per-player update.
+  async function toggleNews() {
+    if (!newsExpanded && news === undefined) {
+      setNewsLoading(true);
+      try {
+        const data = await callBackground<{ items: PlayerNewsItem[] }>({ type: "backend:playerNews", espnPlayerId: player.espnPlayerId });
+        setNews(data.items.filter((i) => i.type === "Rotowire"));
+      } catch {
+        setNews(null);
+      } finally {
+        setNewsLoading(false);
+      }
+    }
+    setNewsExpanded((e) => !e);
+  }
+
   return (
     <RowShell phase={phase}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
@@ -687,7 +752,29 @@ function RosterPlayerRow({
             {player.injuryStatus}
           </span>
         )}
+        <button
+          onClick={toggleNews}
+          style={{ marginLeft: "auto", background: "none", border: "none", color: "var(--chalk-dim)", fontSize: 10, cursor: "pointer", padding: 0 }}
+        >
+          News {newsExpanded ? "▲" : "▼"}
+        </button>
       </div>
+      {newsExpanded && (
+        <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+          {newsLoading && <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>Loading…</span>}
+          {!newsLoading && news && news.length === 0 && (
+            <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>No recent news.</span>
+          )}
+          {!newsLoading && news === null && <span style={{ color: "var(--chalk-dim)", fontSize: 11 }}>Couldn&apos;t load news.</span>}
+          {!newsLoading &&
+            news &&
+            news.slice(0, 3).map((item, i) => (
+              <p key={i} style={{ color: "var(--chalk-dim)", fontSize: 11, margin: 0 }}>
+                {item.headline}
+              </p>
+            ))}
+        </div>
+      )}
       <SuggestionAction
         suggestion={suggestion}
         phase={phase}
@@ -763,6 +850,60 @@ function RowShell({ phase, children }: { phase: "idle" | "busy" | "success"; chi
     >
       {children}
     </div>
+  );
+}
+
+// ESPN's OWN lineup opinion (backendApi.ts's EspnRecommendation), shown
+// separately from this project's own suggestions above rather than
+// merged in — a genuinely different source, with its own real
+// win-probability delta. Not auto-executed by the cron (see
+// computeTeamDecisions.ts's own comment) — free to see, execute locks,
+// same split as everything else here.
+function EspnRecommendationCard({
+  recommendation,
+  phase,
+  locked,
+  onExecute,
+}: {
+  recommendation: EspnRecommendation;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onExecute: () => void;
+}) {
+  const pointsDelta = recommendation.newProjectedPoints - recommendation.currentProjectedPoints;
+  return (
+    <RowShell phase={phase}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: "var(--accent-o)", fontSize: 11 }}>
+            +{pointsDelta.toFixed(1)} pts, win prob {(recommendation.currentWinPct * 100).toFixed(0)}% → {(recommendation.newWinPct * 100).toFixed(0)}%
+          </div>
+          {recommendation.items.map((item) => (
+            <div key={item.espnPlayerId} style={{ color: "var(--chalk)", fontSize: 12, marginTop: 2 }}>
+              {item.name}: {lineupSlotLabel(item.fromLineupSlotId)} → {lineupSlotLabel(item.toLineupSlotId)}
+            </div>
+          ))}
+        </div>
+        <button
+          onClick={onExecute}
+          disabled={phase !== "idle"}
+          style={{
+            flexShrink: 0,
+            padding: "5px 10px",
+            borderRadius: 6,
+            border: locked ? "1px solid var(--wire)" : "none",
+            background: locked ? "transparent" : phase === "success" ? SUCCESS_COLOR : "var(--accent-o)",
+            color: locked ? "var(--chalk-dim)" : "var(--board)",
+            font: "700 11px var(--font-body)",
+            cursor: phase === "idle" ? "pointer" : "default",
+            transition: "background 200ms ease, transform 200ms ease",
+            transform: phase === "success" ? "scale(1.06)" : "scale(1)",
+          }}
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? "Applying…" : phase === "success" ? "✓ Applied" : "Apply"}
+        </button>
+      </div>
+    </RowShell>
   );
 }
 

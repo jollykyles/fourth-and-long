@@ -35,6 +35,12 @@ export interface DecisionRosterPlayer {
   // extractProjectedPoints) — null when ESPN hasn't published one yet, not
   // the same as "projected to score zero."
   projectedPoints: number | null;
+  // False for ESPN's own "Undroppable" players — see
+  // lib/espn/client.ts's EspnRosterEntryDetailed.droppable. Only actually
+  // consulted by waiverDecisions.ts's drop-candidate selection; carried
+  // here since DecisionRosterPlayer is the one shared roster-player shape
+  // both decision engines read from.
+  droppable: boolean;
 }
 
 export interface DecisionEmptySlot {

@@ -187,19 +187,46 @@ export interface IRSuggestion {
   reason: string;
 }
 
+// Mirrors lib/autopilot/computeTeamDecisions.ts's NamedEspnRecommendation
+// exactly — ESPN's own lineup opinion, not this project's.
+export interface EspnRecommendation {
+  currentProjectedPoints: number;
+  newProjectedPoints: number;
+  currentWinPct: number;
+  newWinPct: number;
+  items: Array<{ espnPlayerId: number; name: string; fromLineupSlotId: number; toLineupSlotId: number }>;
+}
+
 // Free for every connected ESPN league, same as the web dashboard's
 // identical call — no Auto-Pilot entitlement check on this read, only on
-// the execute side (handleWaiverSuggestion/handleIRSuggestion in
-// SyncedRosterPlan.tsx).
+// the execute side (handleWaiverSuggestion/handleIRSuggestion/
+// handleEspnRecommendation in SyncedRosterPlan.tsx).
 export async function fetchSuggestions(leagueId: string): Promise<{
   waiverDecisions: WaiverSuggestion[];
   irDecisions: IRSuggestion[];
+  espnRecommendation: EspnRecommendation | null;
 }> {
   const data = await authedFetch(`/api/leagues/${leagueId}/suggestions`);
   return {
     waiverDecisions: data.waiverDecisions,
     irDecisions: (data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"),
+    espnRecommendation: data.espnRecommendation,
   };
+}
+
+// Mirrors lib/espn/news.ts's PlayerNewsItem exactly — real ESPN
+// news/wire content. No league scoping, no auth on the underlying ESPN
+// call (see the route's own comment) — just batched player ids.
+export interface PlayerNewsItem {
+  espnPlayerId: number;
+  type: string;
+  headline: string;
+  story: string | null;
+  published: string;
+}
+
+export async function fetchPlayerNews(espnPlayerId: number): Promise<{ items: PlayerNewsItem[] }> {
+  return authedFetch(`/api/players/news?playerId=${espnPlayerId}`);
 }
 
 // Mirrors lib/espn/activity.ts's LeagueActivityEntry (plus resolved

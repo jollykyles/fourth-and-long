@@ -86,6 +86,14 @@ const FREE_AGENT_POSITIONS: Array<{ slotId: number; label: string }> = [
   { slotId: 17, label: "K" },
 ];
 
+// Bench(20)/IR(21) added on top of FREE_AGENT_POSITIONS's starter-only
+// slots — lib/espn/client.ts's identical BENCH_SLOT_IDS/IR_SLOT_ID.
+function lineupSlotLabel(slotId: number): string {
+  if (slotId === 20) return "Bench";
+  if (slotId === 21) return "IR";
+  return FREE_AGENT_POSITIONS.find((p) => p.slotId === slotId)?.label ?? `slot ${slotId}`;
+}
+
 function formatProcessDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -114,7 +122,8 @@ const BENCH_SLOT_IDS = new Set([20, 21]);
 type LineupRequest =
   | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
   | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number }
-  | { kind: "moveToIR"; benchEspnPlayerId: number };
+  | { kind: "moveToIR"; benchEspnPlayerId: number }
+  | { kind: "espnRecommendation"; items: Array<{ espnPlayerId: number; fromLineupSlotId: number; toLineupSlotId: number }> };
 
 interface BoardLookup {
   bySleeperId: Map<string, DraftBoardEntry>;
@@ -168,6 +177,16 @@ interface Recommendation {
   reasoning_markdown: string;
 }
 
+// Mirrors lib/espn/news.ts's PlayerNewsItem exactly — real ESPN
+// news/wire content, not this project's own analysis.
+interface PlayerNewsItem {
+  espnPlayerId: number;
+  type: string;
+  headline: string;
+  story: string | null;
+  published: string;
+}
+
 interface LeagueSummary {
   id: string;
   platform: "sleeper" | "espn";
@@ -215,6 +234,16 @@ interface IRSuggestion {
   benchEspnPlayerId: number;
   benchName: string;
   reason: string;
+}
+
+// Mirrors lib/autopilot/computeTeamDecisions.ts's NamedEspnRecommendation
+// exactly — ESPN's own lineup-optimization opinion, not this project's.
+interface EspnRecommendation {
+  currentProjectedPoints: number;
+  newProjectedPoints: number;
+  currentWinPct: number;
+  newWinPct: number;
+  items: Array<{ espnPlayerId: number; name: string; fromLineupSlotId: number; toLineupSlotId: number }>;
 }
 
 function useLeagues() {
@@ -379,12 +408,14 @@ function useLeagueActivity(leagueId: string | null, enabled: boolean) {
 function useSuggestions(leagueId: string | null, enabled: boolean) {
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
+  const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!leagueId || !enabled) {
       setWaiverSuggestions(null);
       setIRSuggestions(null);
+      setEspnRecommendation(undefined);
       return;
     }
     fetch(`/api/leagues/${leagueId}/suggestions`, { cache: "no-store" })
@@ -396,11 +427,12 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
         }
         setWaiverSuggestions(data.waiverDecisions);
         setIRSuggestions((data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"));
+        setEspnRecommendation(data.espnRecommendation);
       })
       .catch(() => setError("Couldn't load suggestions."));
   }, [leagueId, enabled]);
 
-  return { waiverSuggestions, irSuggestions, error };
+  return { waiverSuggestions, irSuggestions, espnRecommendation, error };
 }
 
 function useDraftBoard(enabled: boolean) {
@@ -448,6 +480,7 @@ function DashboardContent() {
   const {
     waiverSuggestions,
     irSuggestions,
+    espnRecommendation,
     error: suggestionsError,
   } = useSuggestions(activeLeagueId, canExecute);
   const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
@@ -791,6 +824,27 @@ function DashboardContent() {
             week={roster?.signalsWeek ?? null}
           />
 
+          {canExecute && espnRecommendation && (
+            <EspnRecommendationSection
+              recommendation={espnRecommendation}
+              locked={!entitled}
+              phaseFor={phaseFor}
+              onExecute={() =>
+                executeLineupMove(
+                  {
+                    kind: "espnRecommendation",
+                    items: espnRecommendation.items.map((i) => ({
+                      espnPlayerId: i.espnPlayerId,
+                      fromLineupSlotId: i.fromLineupSlotId,
+                      toLineupSlotId: i.toLineupSlotId,
+                    })),
+                  },
+                  espnRecommendation.items.map((i) => i.espnPlayerId)
+                )
+              }
+            />
+          )}
+
           {canExecute && (
             <IRSuggestionsSection
               suggestions={irSuggestions}
@@ -968,6 +1022,53 @@ function LeagueActivitySection({ entries, error }: { entries: LeagueActivityEntr
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+// ESPN's OWN lineup opinion (lib/espn/recommendations.ts), not this
+// project's — shown separately from the regular lineup-swap suggestions
+// rather than merged into them, since it's a genuinely different source
+// with its own confidence (a real win-probability delta, not this
+// project's own heuristic). Free to see, same execute-locks-not-visibility
+// split as every other suggestion here. Not auto-executed by the cron —
+// see computeTeamDecisions.ts's own comment on why that's deliberate.
+function EspnRecommendationSection({
+  recommendation,
+  locked,
+  phaseFor,
+  onExecute,
+}: {
+  recommendation: EspnRecommendation;
+  locked: boolean;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  onExecute: () => void;
+}) {
+  const phase = phaseFor(recommendation.items[0]?.espnPlayerId ?? null);
+  const pointsDelta = recommendation.newProjectedPoints - recommendation.currentProjectedPoints;
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-sky-200 bg-sky-50/50 px-4 py-3 dark:border-sky-900 dark:bg-sky-950/30">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-400">ESPN recommends</h2>
+        <button
+          onClick={onExecute}
+          disabled={phase !== "idle"}
+          className="shrink-0 rounded-full bg-sky-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? "Applying…" : phase === "success" ? "✓ Applied" : "Apply"}
+        </button>
+      </div>
+      <p className="text-xs text-sky-700 dark:text-sky-400">
+        +{pointsDelta.toFixed(1)} projected pts, win probability {(recommendation.currentWinPct * 100).toFixed(0)}% →{" "}
+        {(recommendation.newWinPct * 100).toFixed(0)}%
+      </p>
+      <ul className="flex flex-col gap-0.5">
+        {recommendation.items.map((item) => (
+          <li key={item.espnPlayerId} className="text-sm text-zinc-700 dark:text-zinc-300">
+            {item.name}: {lineupSlotLabel(item.fromLineupSlotId)} → {lineupSlotLabel(item.toLineupSlotId)}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -1446,6 +1547,9 @@ function PlayerRow({
   const [expanded, setExpanded] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+  const [newsExpanded, setNewsExpanded] = useState(false);
+  const [news, setNews] = useState<PlayerNewsItem[] | null | undefined>(undefined);
+  const [newsLoading, setNewsLoading] = useState(false);
 
   async function toggleExpand() {
     if (!expanded && recommendation === undefined && player.sleeperPlayerId && season && seasonType && week) {
@@ -1463,6 +1567,28 @@ function PlayerRow({
       }
     }
     setExpanded((e) => !e);
+  }
+
+  // ESPN's own real news feed (lib/espn/news.ts) — a different data
+  // source from the AI-generated close-call reasoning above, and worth
+  // keeping visually distinct rather than merged into the same expand, so
+  // it's clear which is ESPN's actual reporting vs this product's own
+  // analysis. Only "Rotowire"-type items are shown — the endpoint also
+  // returns long-form article content mixed in, not a per-player update.
+  async function toggleNews() {
+    if (!newsExpanded && news === undefined && player.espnPlayerId !== null) {
+      setNewsLoading(true);
+      try {
+        const res = await fetch(`/api/players/news?playerId=${player.espnPlayerId}`);
+        const data = await res.json();
+        setNews((data.items ?? []).filter((i: PlayerNewsItem) => i.type === "Rotowire"));
+      } catch {
+        setNews(null);
+      } finally {
+        setNewsLoading(false);
+      }
+    }
+    setNewsExpanded((e) => !e);
   }
 
   return (
@@ -1488,6 +1614,14 @@ function PlayerRow({
               Close call {expanded ? "▲" : "▼"}
             </button>
           )}
+          {player.espnPlayerId !== null && (
+            <button
+              onClick={toggleNews}
+              className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
+            >
+              News {newsExpanded ? "▲" : "▼"}
+            </button>
+          )}
         </div>
       </div>
       {expanded && (
@@ -1502,6 +1636,21 @@ function PlayerRow({
             </>
           )}
           {!loading && recommendation === null && "No reasoning available for this player yet."}
+        </div>
+      )}
+      {newsExpanded && (
+        <div className="mt-2 flex flex-col gap-2 rounded-md bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+          {newsLoading && "Loading…"}
+          {!newsLoading && news && news.length === 0 && "No recent news for this player."}
+          {!newsLoading && news === null && "Couldn't load news."}
+          {!newsLoading &&
+            news &&
+            news.slice(0, 5).map((item, i) => (
+              <div key={i}>
+                <p>{item.headline}</p>
+                <p className="mt-0.5 text-[10px] text-zinc-400">{formatProcessDate(item.published)}</p>
+              </div>
+            ))}
         </div>
       )}
       {suggestion && onSwap && (

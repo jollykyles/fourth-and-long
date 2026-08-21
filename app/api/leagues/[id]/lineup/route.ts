@@ -23,7 +23,16 @@ import { logEspnAction } from "@/lib/audit/logEspnAction";
 type LineupRequest =
   | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
   | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number }
-  | { kind: "moveToIR"; benchEspnPlayerId: number };
+  | { kind: "moveToIR"; benchEspnPlayerId: number }
+  // ESPN's own recommendation (lib/espn/recommendations.ts) already comes
+  // back as a ready-to-send items array, sometimes bundling several moves
+  // in one transaction (confirmed: a real capture had 3) — unlike the
+  // other kinds, the client supplies fromLineupSlotId/toLineupSlotId
+  // directly (it got them from ESPN moments earlier), but this route
+  // still re-validates each fromLineupSlotId against a fresh fetch before
+  // sending anything, same "server resolves what's actually true right
+  // now" discipline as every other kind here.
+  | { kind: "espnRecommendation"; items: Array<{ espnPlayerId: number; fromLineupSlotId: number; toLineupSlotId: number }> };
 
 function isLineupRequest(body: unknown): body is LineupRequest {
   if (typeof body !== "object" || body === null) return false;
@@ -31,6 +40,20 @@ function isLineupRequest(body: unknown): body is LineupRequest {
   if (b.kind === "swap") return typeof b.starterEspnPlayerId === "number" && typeof b.benchEspnPlayerId === "number";
   if (b.kind === "fill") return typeof b.emptySlotLineupId === "number" && typeof b.benchEspnPlayerId === "number";
   if (b.kind === "moveToIR") return typeof b.benchEspnPlayerId === "number";
+  if (b.kind === "espnRecommendation") {
+    return (
+      Array.isArray(b.items) &&
+      b.items.length > 0 &&
+      b.items.every(
+        (i) =>
+          typeof i === "object" &&
+          i !== null &&
+          typeof (i as Record<string, unknown>).espnPlayerId === "number" &&
+          typeof (i as Record<string, unknown>).fromLineupSlotId === "number" &&
+          typeof (i as Record<string, unknown>).toLineupSlotId === "number"
+      )
+    );
+  }
   return false;
 }
 
@@ -104,7 +127,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return NextResponse.json({ error: "That slot isn't empty anymore." }, { status: 409 });
       }
       items = [{ playerId: bench.espnPlayerId, fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: body.emptySlotLineupId }];
-    } else {
+    } else if (body.kind === "moveToIR") {
       // Confirmed via a real captured move-to-IR/back-to-bench/back-to-IR
       // sequence — a plain LINEUP item, same as swap/fill, just targeting
       // IR_SLOT_ID (see lib/espn/client.ts).
@@ -113,9 +136,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return NextResponse.json({ error: "Your roster changed — reload and try again." }, { status: 409 });
       }
       items = [{ playerId: bench.espnPlayerId, fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: IR_SLOT_ID }];
+    } else {
+      const resolved: EspnLineupMoveItem[] = [];
+      for (const requested of body.items) {
+        const player = fresh.players.find((p) => p.espnPlayerId === requested.espnPlayerId);
+        if (!player || player.lineupSlotId !== requested.fromLineupSlotId) {
+          return NextResponse.json({ error: "Your roster changed — reload and try again." }, { status: 409 });
+        }
+        resolved.push({ playerId: player.espnPlayerId, fromLineupSlotId: player.lineupSlotId, toLineupSlotId: requested.toLineupSlotId });
+      }
+      items = resolved;
     }
 
-    const action = body.kind === "swap" ? "lineup_swap" : body.kind === "fill" ? "lineup_fill" : "lineup_move_to_ir";
+    const action =
+      body.kind === "swap"
+        ? "lineup_swap"
+        : body.kind === "fill"
+          ? "lineup_fill"
+          : body.kind === "moveToIR"
+            ? "lineup_move_to_ir"
+            : "lineup_espn_recommendation";
     try {
       const result = await postEspnLineupTransaction(
         league.espn_league_id,

@@ -3,6 +3,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { getEspnTeamRosterDetailed, IR_SLOT_ID, type EspnAuth, type EspnTeamRosterDetailed } from "@/lib/espn/client";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
 import { getEspnFreeAgents } from "@/lib/espn/freeAgents";
+import { getEspnLineupRecommendation, type EspnLineupRecommendation } from "@/lib/espn/recommendations";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision } from "@/lib/autopilot/lineupDecisions";
 import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision } from "@/lib/autopilot/waiverDecisions";
@@ -20,10 +21,31 @@ const WAIVER_CHECK_POSITIONS: Array<{ slotId: number; label: string }> = [
   { slotId: 17, label: "K" },
 ];
 
+export interface EspnRecommendationItem {
+  espnPlayerId: number;
+  name: string;
+  fromLineupSlotId: number;
+  toLineupSlotId: number;
+}
+
+export interface NamedEspnRecommendation {
+  currentProjectedPoints: number;
+  newProjectedPoints: number;
+  currentWinPct: number;
+  newWinPct: number;
+  items: EspnRecommendationItem[];
+}
+
 export interface TeamDecisions {
   detailed: EspnTeamRosterDetailed;
   lineupDecisions: LineupDecision[];
   waiverDecisions: WaiverDecision[];
+  // ESPN's own lineup-optimization opinion — see
+  // lib/espn/recommendations.ts's own comment. Informational only right
+  // now: not blended into lineupDecisions and never auto-executed by the
+  // cron, a deliberate choice pending a real decision on how much to
+  // trust a second, independent decision source for unattended execution.
+  espnRecommendation: NamedEspnRecommendation | null;
 }
 
 // The one place "what should this team's lineup/waivers look like right
@@ -72,6 +94,7 @@ export async function computeTeamDecisions(params: {
     isStarter: p.isStarter,
     injuryStatus: p.injuryStatus,
     projectedPoints: p.projectedPoints,
+    droppable: p.droppable,
   }));
 
   const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([
@@ -122,5 +145,22 @@ export async function computeTeamDecisions(params: {
     draftBoard
   );
 
-  return { detailed, lineupDecisions, waiverDecisions };
+  const rawRecommendation = await getEspnLineupRecommendation(espnLeagueId, seasonYear, espnTeamId, auth);
+  const playerNameById = new Map(detailed.players.map((p) => [p.espnPlayerId, p.name]));
+  const espnRecommendation: NamedEspnRecommendation | null = rawRecommendation
+    ? {
+        currentProjectedPoints: rawRecommendation.currentProjectedPoints,
+        newProjectedPoints: rawRecommendation.newProjectedPoints,
+        currentWinPct: rawRecommendation.currentWinPct,
+        newWinPct: rawRecommendation.newWinPct,
+        items: rawRecommendation.items.map((item) => ({
+          espnPlayerId: item.playerId,
+          name: playerNameById.get(item.playerId) ?? `Player #${item.playerId}`,
+          fromLineupSlotId: item.fromLineupSlotId,
+          toLineupSlotId: item.toLineupSlotId,
+        })),
+      }
+    : null;
+
+  return { detailed, lineupDecisions, waiverDecisions, espnRecommendation };
 }
