@@ -131,9 +131,42 @@ export async function GET(req: Request) {
         }
       }
 
+      // Confirmed via a real captured mTransactions2 response (the
+      // league's own "Transaction Counter" page): acquisitionLimit is the
+      // season-cumulative cap, matchupAcquisitionLimit the per-week one,
+      // both -1 ("no limit") normalized to null by lib/espn/client.ts.
+      // Blindly claiming past either would just get rejected by ESPN, but
+      // checking here means a skipped claim is logged as a deliberate
+      // advisory rather than surfacing as a confusing ESPN error.
+      const seasonLimit = detailed.settings.acquisitionLimit;
+      const seasonUsed = detailed.transactionCounter?.acquisitions ?? 0;
+      const seasonRemaining = seasonLimit === null ? Infinity : Math.max(0, seasonLimit - seasonUsed);
+      const weeklyLimit = detailed.settings.matchupAcquisitionLimit;
+      const weeklyUsed = detailed.transactionCounter?.matchupAcquisitionTotals[String(detailed.scoringPeriodId)] ?? 0;
+      const weeklyRemaining = weeklyLimit === null ? Infinity : Math.max(0, weeklyLimit - weeklyUsed);
+      const acquisitionsRemaining = Math.min(seasonRemaining, weeklyRemaining);
+
       let waiversExecuted = 0;
       for (const decision of waiverDecisions) {
         const isFaab = detailed.settings.waiverType === "faab";
+        if (waiversExecuted >= acquisitionsRemaining) {
+          await logEspnAction({
+            userId: league.user_id,
+            actor: "autopilot",
+            leagueId: league.id,
+            espnLeagueId: league.espn_league_id,
+            espnTeamId: league.espn_team_id,
+            action: "autopilot_waiver_advisory",
+            requestPayload: { ...decision },
+            resultStatus: "success",
+            responsePayload: {
+              note: "Skipped — league's acquisition limit reached.",
+              seasonRemaining,
+              weeklyRemaining,
+            },
+          });
+          continue;
+        }
         if (isFaab) {
           // No real FAAB claim request has ever been captured/confirmed
           // here (see lib/espn/write.ts's postEspnWaiverTransaction
