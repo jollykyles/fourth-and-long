@@ -25,7 +25,7 @@ interface FreeAgentBrowserProps {
   waiverRank: number | null;
   leagueSize: number | null;
   isFaabLeague: boolean;
-  onAddDrop: (freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer) => void;
+  onAddDrop: (freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer, bidAmount?: number | null) => void;
 }
 
 // A claim that succeeds in a rotating-priority (non-FAAB) league typically
@@ -77,6 +77,7 @@ export function FreeAgentBrowser({
   const [players, setPlayers] = useState<EspnFreeAgent[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [addingPlayer, setAddingPlayer] = useState<EspnFreeAgent | null>(null);
+  const [bidValue, setBidValue] = useState("");
 
   function selectPosition(slotId: number) {
     setPositionSlotId(slotId);
@@ -161,7 +162,10 @@ export function FreeAgentBrowser({
                     </div>
                   </div>
                   <button
-                    onClick={() => setAddingPlayer(isAdding ? null : p)}
+                    onClick={() => {
+                      setAddingPlayer(isAdding ? null : p);
+                      setBidValue("");
+                    }}
                     disabled={phase !== "idle" || isPending}
                     style={{
                       flexShrink: 0,
@@ -199,6 +203,19 @@ export function FreeAgentBrowser({
                         ⚠ {caution}
                       </p>
                     )}
+                    {isFaabLeague && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                        <span style={{ fontSize: 11, color: "var(--chalk-dim)" }}>Bid:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="$"
+                          value={bidValue}
+                          onChange={(e) => setBidValue(e.target.value)}
+                          style={{ width: 48, borderRadius: 6, border: "1px solid var(--wire)", background: "transparent", color: "var(--chalk)", fontSize: 11, padding: "4px 6px" }}
+                        />
+                      </div>
+                    )}
                     <div style={{ fontSize: 11, color: "var(--chalk-dim)", marginBottom: 6 }}>
                       Drop who to make room?
                     </div>
@@ -207,8 +224,9 @@ export function FreeAgentBrowser({
                         <button
                           key={`${b.espnPlayerId}-${i}`}
                           onClick={() => {
-                            onAddDrop(p, b);
+                            onAddDrop(p, b, isFaabLeague ? Number(bidValue) || null : null);
                             setAddingPlayer(null);
+                            setBidValue("");
                           }}
                           style={{
                             textAlign: "left",

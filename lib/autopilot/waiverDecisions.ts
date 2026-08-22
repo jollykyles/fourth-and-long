@@ -40,6 +40,12 @@ export interface WaiverDecision {
   dropName: string;
   position: string;
   reason: string;
+  // Carried through so a FAAB bid-sizing caller (lib/autopilot/faabBid.ts)
+  // doesn't need to re-derive ranks from the draft board a second time —
+  // dropRank null means the drop candidate wasn't ranked at all, i.e. the
+  // largest possible improvement.
+  addRank: number;
+  dropRank: number | null;
 }
 
 export function computeWaiverDecisions(
@@ -83,6 +89,8 @@ export function computeWaiverDecisions(
       dropEspnPlayerId: dropCandidate.player.espnPlayerId,
       dropName: dropCandidate.player.name,
       position,
+      addRank: bestFreeAgent.rank,
+      dropRank: dropCandidate.rank,
       reason:
         dropCandidate.rank !== null
           ? `Free agent ranked #${bestFreeAgent.rank} beats worst-ranked ${position} on the bench (#${dropCandidate.rank}).`

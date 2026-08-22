@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { callBackground } from "@/lib/messages";
 import { withTimeout } from "@/lib/withTimeout";
-import { sendEspnTransaction } from "@/lib/espnWrite";
+import { sendEspnTransaction, sendEspnUpdateBid } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
@@ -347,17 +347,22 @@ export function SyncedRosterPlan({
   // sending WAIVER-type for a genuinely uncontested player gets rejected
   // outright by ESPN ("<player> is not on waivers", confirmed via a real
   // capture) — they're two different transaction types, not the same one
-  // executing differently. bidAmount stays null for the WAIVER case — this
-  // is a plain-priority-waiver league (no FAAB bid UI seen in any capture);
-  // a real FAAB league would need this to be a real number. FREEAGENT never
-  // sends bidAmount at all, confirmed by its own real capture.
-  function handleAddDrop(freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer) {
+  // executing differently. bidAmount: real for a FAAB league (confirmed
+  // via a real captured bid, see lib/espnWrite.ts), stays null for the
+  // rotating-priority case (also confirmed). FREEAGENT never sends
+  // bidAmount at all, confirmed by its own real capture.
+  function handleAddDrop(freeAgent: EspnFreeAgent, drop: SyncedRosterPlayer, bidAmount: number | null = null) {
     setKnownNames((prev) => new Map(prev).set(freeAgent.espnPlayerId, freeAgent.name));
     const transactionType = freeAgent.status === "FREEAGENT" ? "FREEAGENT" : "WAIVER";
-    return executeTransaction("add_drop", transactionType, [
-      { playerId: freeAgent.espnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
-      { playerId: drop.espnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
-    ]);
+    return executeTransaction(
+      "add_drop",
+      transactionType,
+      [
+        { playerId: freeAgent.espnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
+        { playerId: drop.espnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
+      ],
+      bidAmount
+    );
   }
 
   // Same shape as handleAddDrop, sourced from a WaiverSuggestion (backend/
@@ -366,13 +371,86 @@ export function SyncedRosterPlan({
   // suggestion (it never went through a live free-agent search response),
   // so this builds the transaction items directly from the ids/names/status
   // the suggestion already carries rather than needing one.
-  function handleWaiverSuggestion(suggestion: WaiverSuggestion) {
+  function handleWaiverSuggestion(suggestion: WaiverSuggestion, bidAmount: number | null = null) {
     setKnownNames((prev) => new Map(prev).set(suggestion.addEspnPlayerId, suggestion.addName));
     const transactionType = suggestion.addStatus === "FREEAGENT" ? "FREEAGENT" : "WAIVER";
-    return executeTransaction("add_drop", transactionType, [
-      { playerId: suggestion.addEspnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
-      { playerId: suggestion.dropEspnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
-    ]);
+    return executeTransaction(
+      "add_drop",
+      transactionType,
+      [
+        { playerId: suggestion.addEspnPlayerId, type: "ADD", toTeamId: teamId ?? undefined },
+        { playerId: suggestion.dropEspnPlayerId, type: "DROP", fromTeamId: teamId ?? undefined },
+      ],
+      bidAmount
+    );
+  }
+
+  // Cancelling/updating a pending claim doesn't fit executeTransaction's
+  // generic post-success handling (that path assumes ADD/DROP/LINEUP item
+  // semantics to hand off to onLineupSwap) — these two are standalone,
+  // same auth/entitlement/busy-state discipline, simpler success path
+  // (nothing on the live roster changed, just the pending-claim list,
+  // which the next poll tick picks up on its own).
+  async function handleCancelClaim(transactionId: string, involvedIds: number[]) {
+    if (!entitled) {
+      const params = new URLSearchParams({ leagueName: leagueName ?? "" });
+      window.open(`${WEB_APP_URL}/extension/upgrade?${params.toString()}`, "_blank");
+      return;
+    }
+    if (!leagueId || !teamId || !espnSeasonId || scoringPeriodId === null || !memberId) {
+      setSwapError("Can't execute yet — missing league context. Try reloading the ESPN page.");
+      return;
+    }
+    setSwapError(null);
+    setAction({ espnPlayerIds: involvedIds, phase: "busy" });
+    try {
+      const result = await withTimeout(
+        sendEspnTransaction(leagueId, espnSeasonId, {
+          isLeagueManager: false,
+          teamId,
+          type: "WAIVER",
+          memberId,
+          scoringPeriodId,
+          executionType: "CANCEL",
+          relatedTransactionId: transactionId,
+        }),
+        10000,
+        "Couldn't reach ESPN."
+      );
+      logAudit("waiver_cancel", [], "success", result);
+      setAction({ espnPlayerIds: involvedIds, phase: "success" });
+      setTimeout(() => location.reload(), 900);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong.";
+      logAudit("waiver_cancel", [], "error", message);
+      setSwapError(message);
+      setAction(null);
+    }
+  }
+
+  async function handleUpdateBid(transactionId: string, bidAmount: number, involvedIds: number[]) {
+    if (!entitled) {
+      const params = new URLSearchParams({ leagueName: leagueName ?? "" });
+      window.open(`${WEB_APP_URL}/extension/upgrade?${params.toString()}`, "_blank");
+      return;
+    }
+    if (!leagueId || !teamId || !espnSeasonId) {
+      setSwapError("Can't execute yet — missing league context. Try reloading the ESPN page.");
+      return;
+    }
+    setSwapError(null);
+    setAction({ espnPlayerIds: involvedIds, phase: "busy" });
+    try {
+      const result = await withTimeout(sendEspnUpdateBid(leagueId, espnSeasonId, teamId, transactionId, bidAmount), 10000, "Couldn't reach ESPN.");
+      logAudit("waiver_update_bid", [], "success", result);
+      setAction({ espnPlayerIds: involvedIds, phase: "success" });
+      setTimeout(() => location.reload(), 900);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong.";
+      logAudit("waiver_update_bid", [], "error", message);
+      setSwapError(message);
+      setAction(null);
+    }
   }
 
   function resolvePlayerName(espnPlayerId: number): string {
@@ -424,27 +502,21 @@ export function SyncedRosterPlan({
             PENDING MOVES{waiverRank !== null ? ` · Waiver priority #${waiverRank}` : ""}
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {pendingTransactions.map((t) => (
-              <div
-                key={t.id}
-                style={{
-                  border: "1px solid var(--wire)",
-                  borderRadius: "var(--radius)",
-                  background: "var(--board-raised)",
-                  padding: "9px 12px",
-                }}
-              >
-                {t.items.map((item, i) => (
-                  <div key={i} style={{ fontSize: 12.5, color: "var(--chalk)" }}>
-                    {item.type === "ADD" ? "＋ Add " : "− Drop "}
-                    {resolvePlayerName(item.espnPlayerId)}
-                  </div>
-                ))}
-                <div style={{ fontSize: 11, color: "var(--chalk-dim)", marginTop: 4 }}>
-                  Processes {formatProcessDate(t.processDate)}
-                </div>
-              </div>
-            ))}
+            {pendingTransactions.map((t) => {
+              const involvedIds = t.items.map((item) => item.espnPlayerId);
+              return (
+                <PendingMoveRow
+                  key={t.id}
+                  transaction={t}
+                  isFaabLeague={isFaabLeague}
+                  resolvePlayerName={resolvePlayerName}
+                  phase={phaseFor(involvedIds[0] ?? -1)}
+                  locked={!entitled}
+                  onCancel={() => handleCancelClaim(t.id, involvedIds)}
+                  onUpdateBid={(bidAmount) => handleUpdateBid(t.id, bidAmount, involvedIds)}
+                />
+              );
+            })}
           </div>
         </section>
       )}
@@ -540,7 +612,8 @@ export function SyncedRosterPlan({
                 suggestion={s}
                 phase={phaseFor(s.addEspnPlayerId)}
                 locked={!entitled}
-                onExecute={() => handleWaiverSuggestion(s)}
+                isFaabLeague={isFaabLeague}
+                onExecute={(bidAmount) => handleWaiverSuggestion(s, bidAmount)}
               />
             ))}
           </div>
@@ -995,13 +1068,16 @@ function WaiverSuggestionRow({
   suggestion,
   phase,
   locked,
+  isFaabLeague,
   onExecute,
 }: {
   suggestion: WaiverSuggestion;
   phase: "idle" | "busy" | "success";
   locked: boolean;
-  onExecute: () => void;
+  isFaabLeague: boolean;
+  onExecute: (bidAmount: number | null) => void;
 }) {
+  const [bidValue, setBidValue] = useState("");
   return (
     <RowShell phase={phase}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -1011,8 +1087,18 @@ function WaiverSuggestionRow({
           </div>
           <div style={{ color: "var(--chalk-dim)", fontSize: 11, marginTop: 1 }}>{suggestion.reason}</div>
         </div>
+        {isFaabLeague && (
+          <input
+            type="number"
+            min={0}
+            placeholder="$"
+            value={bidValue}
+            onChange={(e) => setBidValue(e.target.value)}
+            style={{ width: 42, borderRadius: 6, border: "1px solid var(--wire)", background: "transparent", color: "var(--chalk)", fontSize: 11, padding: "4px 6px" }}
+          />
+        )}
         <button
-          onClick={onExecute}
+          onClick={() => onExecute(isFaabLeague ? Number(bidValue) || null : null)}
           disabled={phase !== "idle"}
           style={{
             flexShrink: 0,
@@ -1031,6 +1117,99 @@ function WaiverSuggestionRow({
         </button>
       </div>
     </RowShell>
+  );
+}
+
+function PendingMoveRow({
+  transaction,
+  isFaabLeague,
+  resolvePlayerName,
+  phase,
+  locked,
+  onCancel,
+  onUpdateBid,
+}: {
+  transaction: EspnPendingTransaction;
+  isFaabLeague: boolean;
+  resolvePlayerName: (espnPlayerId: number) => string;
+  phase: "idle" | "busy" | "success";
+  locked: boolean;
+  onCancel: () => void;
+  onUpdateBid: (bidAmount: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [editValue, setEditValue] = useState("");
+
+  return (
+    <div
+      style={{
+        border: "1px solid var(--wire)",
+        borderRadius: "var(--radius)",
+        background: "var(--board-raised)",
+        padding: "9px 12px",
+      }}
+    >
+      {transaction.items.map((item, i) => (
+        <div key={i} style={{ fontSize: 12.5, color: "var(--chalk)" }}>
+          {item.type === "ADD" ? "＋ Add " : "− Drop "}
+          {resolvePlayerName(item.espnPlayerId)}
+        </div>
+      ))}
+      {isFaabLeague && transaction.bidAmount !== null && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+          <span style={{ fontSize: 11, color: "var(--chalk-dim)" }}>Bid: ${transaction.bidAmount}</span>
+          {!editing ? (
+            <button
+              onClick={() => {
+                setEditValue(String(transaction.bidAmount));
+                setEditing(true);
+              }}
+              disabled={phase !== "idle"}
+              style={{ background: "none", border: "none", color: "var(--accent-o)", fontSize: 11, fontWeight: 600, textDecoration: "underline", cursor: "pointer", padding: 0 }}
+            >
+              {locked ? "🔒 Upgrade" : "Change bid"}
+            </button>
+          ) : (
+            <>
+              <input
+                type="number"
+                min={0}
+                value={editValue}
+                onChange={(e) => setEditValue(e.target.value)}
+                style={{ width: 42, borderRadius: 6, border: "1px solid var(--wire)", background: "transparent", color: "var(--chalk)", fontSize: 11, padding: "3px 6px" }}
+              />
+              <button
+                onClick={() => {
+                  const amount = Number(editValue);
+                  if (Number.isFinite(amount) && amount >= 0) onUpdateBid(amount);
+                  setEditing(false);
+                }}
+                disabled={phase !== "idle"}
+                style={{ background: "none", border: "none", color: "var(--accent-o)", fontSize: 11, fontWeight: 600, textDecoration: "underline", cursor: "pointer", padding: 0 }}
+              >
+                Save
+              </button>
+              <button
+                onClick={() => setEditing(false)}
+                style={{ background: "none", border: "none", color: "var(--chalk-dim)", fontSize: 11, textDecoration: "underline", cursor: "pointer", padding: 0 }}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 }}>
+        <span style={{ fontSize: 11, color: "var(--chalk-dim)" }}>Processes {formatProcessDate(transaction.processDate)}</span>
+        <button
+          onClick={onCancel}
+          disabled={phase !== "idle"}
+          style={{ flexShrink: 0, background: "none", border: "none", color: "var(--accent-x)", fontSize: 11, fontWeight: 600, textDecoration: "underline", cursor: "pointer", padding: 0 }}
+        >
+          {locked ? "🔒 Upgrade" : phase === "busy" ? "Working…" : phase === "success" ? "✓ Done" : "Cancel"}
+        </button>
+      </div>
+    </div>
   );
 }
 

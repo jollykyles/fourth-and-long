@@ -44,7 +44,7 @@
 // pattern is left in place rather than removed — harmless if it never
 // matches anything, and not disproven for a page this session never
 // visited.
-import { isEspnWriteRequestMessage, buildEspnTransactionUrl, ESPN_WRITE_HEADERS } from "@/lib/espnWrite";
+import { isEspnWriteRequestMessage, buildEspnTransactionUrl, buildEspnUpdateBidUrl, ESPN_WRITE_HEADERS } from "@/lib/espnWrite";
 import { isEspnFreeAgentRequestMessage, buildFreeAgentUrl, buildFreeAgentFilter } from "@/lib/espnFreeAgents";
 
 // ESPN stamps every lm-api call (reads and writes alike) with this build-
@@ -200,7 +200,7 @@ export default defineContentScript({
     window.addEventListener("message", (event: MessageEvent) => {
       if (event.source !== window) return;
       if (!isEspnWriteRequestMessage(event.data)) return;
-      const { requestId, leagueId, season, body } = event.data;
+      const { requestId, leagueId, season, body, updateBid } = event.data;
 
       function respond(ok: boolean, status: number, data: unknown) {
         window.postMessage({ source: "fourth-and-long", type: "espn-write-response", requestId, ok, status, data }, "*");
@@ -211,12 +211,14 @@ export default defineContentScript({
         return;
       }
 
-      const url = buildEspnTransactionUrl(leagueId, season, lastPlatformVersion);
+      const url = updateBid
+        ? buildEspnUpdateBidUrl(leagueId, season, updateBid.teamId, updateBid.pendingTransactionId, lastPlatformVersion)
+        : buildEspnTransactionUrl(leagueId, season, lastPlatformVersion);
       originalFetch(url, {
         method: "POST",
         credentials: "include",
         headers: ESPN_WRITE_HEADERS,
-        body: JSON.stringify(body),
+        body: JSON.stringify(updateBid ? { bidAmount: updateBid.bidAmount } : body),
       })
         .then(async (response) => {
           const data = await response.json().catch(() => null);

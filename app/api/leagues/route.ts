@@ -33,7 +33,7 @@ export async function GET(req: Request) {
     .from("leagues")
     .select(
       "id, platform, league_name, season, is_active, created_at, espn_league_id, espn_team_id, autopilot_enabled, " +
-        "waiver_type, acquisition_budget, ir_slot_enabled, flex_slot_enabled, settings_synced_at"
+        "waiver_type, acquisition_budget, ir_slot_enabled, flex_slot_enabled, settings_synced_at, faab_bid_aggressiveness"
     )
     .eq("user_id", authed.userId)
     .order("created_at", { ascending: false });

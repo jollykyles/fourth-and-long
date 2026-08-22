@@ -69,7 +69,7 @@ describe("computeWaiverDecisions", () => {
       ]
     );
     expect(decisions).toHaveLength(1);
-    expect(decisions[0]).toMatchObject({ addName: "GoodFA", dropName: "WorseBench", position: "RB" });
+    expect(decisions[0]).toMatchObject({ addName: "GoodFA", dropName: "WorseBench", position: "RB", addRank: 20, dropRank: 90 });
   });
 
   it("never proposes dropping a bench player with a 'start' verdict", () => {
@@ -124,6 +124,7 @@ describe("computeWaiverDecisions", () => {
       [{ sleeperPlayerId: "fa1", position: "RB", rank: 90 }]
     );
     expect(decisions).toHaveLength(1);
+    expect(decisions[0].dropRank).toBeNull();
   });
 
   it("picks the best-ranked free agent when multiple are available", () => {

@@ -41,6 +41,7 @@ interface EspnPendingTransaction {
   status: string;
   processDate: string;
   items: Array<{ espnPlayerId: number; type: string }>;
+  bidAmount: number | null;
 }
 
 interface RosterResponse {
@@ -210,6 +211,9 @@ interface LeagueSummary {
   ir_slot_enabled: boolean | null;
   flex_slot_enabled: boolean | null;
   settings_synced_at: string | null;
+  // User-set — only meaningful when waiver_type is "faab" (see
+  // lib/autopilot/faabBid.ts). Defaults to "conservative" at the DB level.
+  faab_bid_aggressiveness: "conservative" | "aggressive";
 }
 
 interface AutopilotActivityEntry {
@@ -270,7 +274,7 @@ function useLeagues() {
       .catch(() => setError("Couldn't load your leagues."));
   }, []);
 
-  return { leagues, error };
+  return { leagues, setLeagues, error };
 }
 
 function useRoster(leagueId: string | null) {
@@ -462,7 +466,7 @@ function DashboardContent() {
   const searchParams = useSearchParams();
   const preferredLeagueId = searchParams.get("leagueId");
 
-  const { leagues, error: leaguesError } = useLeagues();
+  const { leagues, setLeagues, error: leaguesError } = useLeagues();
   const [activeLeagueId, setActiveLeagueId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -555,7 +559,8 @@ function DashboardContent() {
     addName: string,
     addStatus: string,
     dropEspnPlayerId: number | null,
-    dropName?: string
+    dropName?: string,
+    bidAmount?: number | null
   ) {
     if (!entitled) {
       router.push("/extension/upgrade");
@@ -573,7 +578,7 @@ function DashboardContent() {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ addEspnPlayerId, addStatus, dropEspnPlayerId }),
+        body: JSON.stringify({ addEspnPlayerId, addStatus, dropEspnPlayerId, bidAmount: bidAmount ?? null }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
@@ -631,6 +636,48 @@ function DashboardContent() {
     } catch (err) {
       setSwapError(err instanceof Error ? err.message : "Something went wrong.");
       setAction(null);
+    }
+  }
+
+  async function executeUpdateBid(transactionId: string, bidAmount: number, involvedIds: number[]) {
+    if (!entitled) {
+      router.push("/extension/upgrade");
+      return;
+    }
+    setSwapError(null);
+    setAction({ ids: involvedIds, phase: "busy" });
+    try {
+      const res = await fetch(`/api/leagues/${activeLeagueId}/waiver-update-bid`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId, bidAmount }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+      setAction({ ids: involvedIds, phase: "success" });
+      refetch();
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : "Something went wrong.");
+      setAction(null);
+    }
+  }
+
+  async function updateFaabAggressiveness(leagueId: string, aggressiveness: "conservative" | "aggressive") {
+    // Optimistic — this is a low-stakes preference toggle, not a
+    // transaction, so no busy/error UI machinery like the execute*
+    // functions above.
+    setLeagues((prev) => prev?.map((l) => (l.id === leagueId ? { ...l, faab_bid_aggressiveness: aggressiveness } : l)) ?? prev);
+    try {
+      const res = await fetch(`/api/leagues/${leagueId}`, {
+        method: "PATCH",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ faabBidAggressiveness: aggressiveness }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setSwapError("Couldn't save that setting — try again.");
     }
   }
 
@@ -725,7 +772,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      {activeLeague && <LeagueSettingsCard league={activeLeague} />}
+      {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
       {activeLeague?.autopilot_enabled && (
         <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
       )}
@@ -794,37 +841,16 @@ function DashboardContent() {
             />
           )}
           {(roster?.pendingTransactions.length ?? 0) > 0 && (
-            <section className="flex flex-col gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Pending moves{roster?.waiverRank !== null ? ` · Waiver priority #${roster?.waiverRank}` : ""}
-              </h2>
-              <ul className="flex flex-col gap-2">
-                {roster?.pendingTransactions.map((t) => {
-                  const involvedIds = t.items.map((item) => item.espnPlayerId);
-                  const phase = phaseFor(involvedIds[0] ?? null);
-                  return (
-                    <li key={t.id} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
-                      {t.items.map((item, i) => (
-                        <div key={i}>
-                          {item.type === "ADD" ? "+ Add " : "− Drop "}
-                          {resolvePlayerName(item.espnPlayerId)}
-                        </div>
-                      ))}
-                      <div className="mt-1 flex items-center justify-between gap-2">
-                        <span className="text-xs text-zinc-500">Processes {formatProcessDate(t.processDate)}</span>
-                        <button
-                          onClick={() => executeCancelClaim(t.id, involvedIds)}
-                          disabled={phase !== "idle"}
-                          className="shrink-0 text-xs font-medium text-red-600 underline disabled:opacity-50 dark:text-red-400"
-                        >
-                          {!entitled ? "🔒 Upgrade" : phase === "busy" ? "Cancelling…" : phase === "success" ? "✓ Canceled" : "Cancel"}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
+            <PendingMovesSection
+              pendingTransactions={roster?.pendingTransactions ?? []}
+              waiverRank={roster?.waiverRank ?? null}
+              isFaabLeague={roster?.isFaabLeague ?? false}
+              resolvePlayerName={resolvePlayerName}
+              phaseFor={phaseFor}
+              entitled={!!entitled}
+              onCancel={executeCancelClaim}
+              onUpdateBid={executeUpdateBid}
+            />
           )}
           <RosterSection
             title="Bench"
@@ -871,7 +897,8 @@ function DashboardContent() {
               error={suggestionsError}
               locked={!entitled}
               phaseFor={phaseFor}
-              onAdd={(s) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName)}
+              isFaabLeague={roster?.isFaabLeague ?? false}
+              onAdd={(s, bidAmount) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName, bidAmount)}
             />
           )}
 
@@ -891,8 +918,15 @@ function DashboardContent() {
                 leagueSize={roster?.leagueSize ?? null}
                 isFaabLeague={roster?.isFaabLeague ?? true}
                 positionContention={roster?.positionContention ?? {}}
-                onAdd={(freeAgent, dropPlayer) =>
-                  executeWaiverClaim(freeAgent.espnPlayerId, freeAgent.name, freeAgent.status, dropPlayer?.espnPlayerId ?? null, dropPlayer?.name)
+                onAdd={(freeAgent, dropPlayer, bidAmount) =>
+                  executeWaiverClaim(
+                    freeAgent.espnPlayerId,
+                    freeAgent.name,
+                    freeAgent.status,
+                    dropPlayer?.espnPlayerId ?? null,
+                    dropPlayer?.name,
+                    bidAmount
+                  )
                 }
               />
             </div>
@@ -917,20 +951,164 @@ function DashboardContent() {
 // your league's rules," not a display of every column that exists. Renders
 // nothing for a Sleeper league or before the first sync has happened (never
 // shows a half-true guess in its place).
-function LeagueSettingsCard({ league }: { league: LeagueSummary }) {
+function LeagueSettingsCard({
+  league,
+  onChangeAggressiveness,
+}: {
+  league: LeagueSummary;
+  onChangeAggressiveness: (leagueId: string, aggressiveness: "conservative" | "aggressive") => void;
+}) {
   if (league.platform !== "espn" || !league.settings_synced_at) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-      <span className="font-medium text-zinc-700 dark:text-zinc-300">League rules:</span>
-      <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">
-        {league.waiver_type === "faab"
-          ? `FAAB waivers${league.acquisition_budget !== null ? ` · $${league.acquisition_budget} budget` : ""}`
-          : "Rotating priority waivers"}
-      </span>
-      {league.ir_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">IR slot</span>}
-      {league.flex_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">FLEX slot</span>}
-      <span className="ml-auto text-zinc-400 dark:text-zinc-500">Synced {formatProcessDate(league.settings_synced_at)}</span>
+    <div className="flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-zinc-700 dark:text-zinc-300">League rules:</span>
+        <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">
+          {league.waiver_type === "faab"
+            ? `FAAB waivers${league.acquisition_budget !== null ? ` · $${league.acquisition_budget} budget` : ""}`
+            : "Rotating priority waivers"}
+        </span>
+        {league.ir_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">IR slot</span>}
+        {league.flex_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">FLEX slot</span>}
+        <span className="ml-auto text-zinc-400 dark:text-zinc-500">Synced {formatProcessDate(league.settings_synced_at)}</span>
+      </div>
+      {league.waiver_type === "faab" && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
+          <span className="font-medium text-zinc-700 dark:text-zinc-300">Auto-Pilot FAAB bidding:</span>
+          <div className="flex gap-1">
+            {(["conservative", "aggressive"] as const).map((option) => (
+              <button
+                key={option}
+                onClick={() => onChangeAggressiveness(league.id, option)}
+                className={`rounded-full px-2 py-0.5 capitalize ${
+                  league.faab_bid_aggressiveness === option
+                    ? "bg-indigo-600 text-white"
+                    : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                }`}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          <span className="w-full text-zinc-400 dark:text-zinc-500 sm:w-auto">
+            {league.faab_bid_aggressiveness === "aggressive"
+              ? "Bids more (up to ~25% of what's left) to win more contested claims — spends your budget faster."
+              : "Bids less (up to ~8% of what's left) — safer on budget, but more likely to lose a contested claim."}
+          </span>
+        </div>
+      )}
     </div>
+  );
+}
+
+function PendingMovesSection({
+  pendingTransactions,
+  waiverRank,
+  isFaabLeague,
+  resolvePlayerName,
+  phaseFor,
+  entitled,
+  onCancel,
+  onUpdateBid,
+}: {
+  pendingTransactions: EspnPendingTransaction[];
+  waiverRank: number | null;
+  isFaabLeague: boolean;
+  resolvePlayerName: (espnPlayerId: number) => string;
+  phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
+  entitled: boolean;
+  onCancel: (transactionId: string, involvedIds: number[]) => void;
+  onUpdateBid: (transactionId: string, bidAmount: number, involvedIds: number[]) => void;
+}) {
+  // Keyed by transaction id, not player id — a FAAB league can have
+  // multiple pending claims involving overlapping players' names, but
+  // never two pending edits for the same transaction at once.
+  const [bidEdits, setBidEdits] = useState<Record<string, string>>({});
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        Pending moves{waiverRank !== null ? ` · Waiver priority #${waiverRank}` : ""}
+      </h2>
+      <ul className="flex flex-col gap-2">
+        {pendingTransactions.map((t) => {
+          const involvedIds = t.items.map((item) => item.espnPlayerId);
+          const phase = phaseFor(involvedIds[0] ?? null);
+          const editValue = bidEdits[t.id];
+          return (
+            <li key={t.id} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
+              {t.items.map((item, i) => (
+                <div key={i}>
+                  {item.type === "ADD" ? "+ Add " : "− Drop "}
+                  {resolvePlayerName(item.espnPlayerId)}
+                </div>
+              ))}
+              {isFaabLeague && t.bidAmount !== null && (
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="text-xs text-zinc-500">Bid: ${t.bidAmount}</span>
+                  {editValue === undefined ? (
+                    <button
+                      onClick={() => setBidEdits((prev) => ({ ...prev, [t.id]: String(t.bidAmount) }))}
+                      disabled={phase !== "idle"}
+                      className="text-xs font-medium text-indigo-600 underline disabled:opacity-50 dark:text-indigo-400"
+                    >
+                      {!entitled ? "🔒 Upgrade" : "Change bid"}
+                    </button>
+                  ) : (
+                    <>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editValue}
+                        onChange={(e) => setBidEdits((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                        className="w-16 rounded border border-zinc-300 bg-transparent px-1.5 py-0.5 text-xs dark:border-zinc-700"
+                      />
+                      <button
+                        onClick={() => {
+                          const amount = Number(editValue);
+                          if (Number.isFinite(amount) && amount >= 0) onUpdateBid(t.id, amount, involvedIds);
+                          setBidEdits((prev) => {
+                            const next = { ...prev };
+                            delete next[t.id];
+                            return next;
+                          });
+                        }}
+                        disabled={phase !== "idle"}
+                        className="text-xs font-medium text-indigo-600 underline disabled:opacity-50 dark:text-indigo-400"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() =>
+                          setBidEdits((prev) => {
+                            const next = { ...prev };
+                            delete next[t.id];
+                            return next;
+                          })
+                        }
+                        className="text-xs text-zinc-400 underline"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <span className="text-xs text-zinc-500">Processes {formatProcessDate(t.processDate)}</span>
+                <button
+                  onClick={() => onCancel(t.id, involvedIds)}
+                  disabled={phase !== "idle"}
+                  className="shrink-0 text-xs font-medium text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                >
+                  {!entitled ? "🔒 Upgrade" : phase === "busy" ? "Working…" : phase === "success" ? "✓ Done" : "Cancel"}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -939,9 +1117,9 @@ const AUTOPILOT_ACTION_LABELS: Record<string, string> = {
   autopilot_lineup_fill: "＋ Filled empty slot",
   autopilot_sweep: "✓ Checked lineup",
   autopilot_waiver_claim: "＋ Waiver claim submitted",
-  // Not auto-submitted yet — see lib/autopilot/waiverDecisions.ts and the
-  // cron route's WAIVER_AUTO_EXECUTE_ENABLED flag. Still worth showing:
-  // this is Auto-Pilot telling you what it WOULD do.
+  // Still shown for a FAAB league when the remaining budget couldn't be
+  // determined, or the league's acquisition limit was already hit — see
+  // app/api/cron/autopilot-run/route.ts's FAAB branch.
   autopilot_waiver_advisory: "💡 Waiver suggestion (needs your review)",
 };
 
@@ -1141,14 +1319,20 @@ function WaiverSuggestionsSection({
   error,
   locked,
   phaseFor,
+  isFaabLeague,
   onAdd,
 }: {
   suggestions: WaiverSuggestion[] | null;
   error: string | null;
   locked: boolean;
   phaseFor: (espnPlayerId: number | null) => "idle" | "busy" | "success";
-  onAdd: (suggestion: WaiverSuggestion) => void;
+  isFaabLeague: boolean;
+  onAdd: (suggestion: WaiverSuggestion, bidAmount?: number) => void;
 }) {
+  // Keyed by the free agent's id — this suggestions engine (lib/autopilot/
+  // waiverDecisions.ts) only ever proposes one claim per position per
+  // sweep, so there's no risk of two suggestions colliding on one key.
+  const [bidAmounts, setBidAmounts] = useState<Record<number, string>>({});
   if (error || (suggestions && suggestions.length === 0)) return null;
   return (
     <section className="flex flex-col gap-2 rounded-md border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
@@ -1160,6 +1344,7 @@ function WaiverSuggestionsSection({
         <ul className="flex flex-col gap-2">
           {suggestions.map((s) => {
             const phase = phaseFor(s.addEspnPlayerId);
+            const bidValue = bidAmounts[s.addEspnPlayerId] ?? "";
             return (
               <li key={s.addEspnPlayerId} className="flex items-center justify-between gap-2 text-sm">
                 <div className="min-w-0">
@@ -1169,13 +1354,25 @@ function WaiverSuggestionsSection({
                   </p>
                   <p className="text-xs text-zinc-500">{s.reason}</p>
                 </div>
-                <button
-                  onClick={() => onAdd(s)}
-                  disabled={phase !== "idle"}
-                  className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
-                >
-                  {locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isFaabLeague && (
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="$"
+                      value={bidValue}
+                      onChange={(e) => setBidAmounts((prev) => ({ ...prev, [s.addEspnPlayerId]: e.target.value }))}
+                      className="w-12 rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs dark:border-zinc-700"
+                    />
+                  )}
+                  <button
+                    onClick={() => onAdd(s, isFaabLeague ? Number(bidValue) || undefined : undefined)}
+                    disabled={phase !== "idle"}
+                    className="rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    {locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
+                  </button>
+                </div>
               </li>
             );
           })}
@@ -1445,10 +1642,13 @@ function FreeAgentsSection({
   leagueSize: number | null;
   isFaabLeague: boolean;
   positionContention: Record<string, PositionContention>;
-  onAdd: (freeAgent: EspnFreeAgent, dropPlayer: RosterPlayer | null) => void;
+  onAdd: (freeAgent: EspnFreeAgent, dropPlayer: RosterPlayer | null, bidAmount?: number) => void;
 }) {
   const selectedLabel = FREE_AGENT_POSITIONS.find((p) => p.slotId === positionSlotId)?.label ?? null;
   const contention = selectedLabel ? positionContention[selectedLabel] : undefined;
+  // Keyed by free agent id — same reasoning as WaiverSuggestionsSection's
+  // identical state.
+  const [bidAmounts, setBidAmounts] = useState<Record<number, string>>({});
 
   return (
     <section className="flex flex-col gap-2">
@@ -1490,6 +1690,8 @@ function FreeAgentsSection({
             const phase = phaseFor(p.espnPlayerId);
             const isPending = pendingAddIds.has(p.espnPlayerId);
             const caution = !isPending ? priorityCaution(p.percentOwned, waiverRank, leagueSize, isFaabLeague) : null;
+            const bidValue = bidAmounts[p.espnPlayerId] ?? "";
+            const bidAmount = isFaabLeague ? Number(bidValue) || undefined : undefined;
             return (
               <li key={p.espnPlayerId} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
                 <div className="flex items-center justify-between gap-2">
@@ -1504,13 +1706,25 @@ function FreeAgentsSection({
                       )}
                     </div>
                   </div>
-                  <button
-                    onClick={() => onAdd(p, null)}
-                    disabled={phase !== "idle" || isPending}
-                    className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
-                  >
-                    {isPending ? "⏳ Pending" : locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isFaabLeague && !isPending && (
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="$"
+                        value={bidValue}
+                        onChange={(e) => setBidAmounts((prev) => ({ ...prev, [p.espnPlayerId]: e.target.value }))}
+                        className="w-12 rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs dark:border-zinc-700"
+                      />
+                    )}
+                    <button
+                      onClick={() => onAdd(p, null, bidAmount)}
+                      disabled={phase !== "idle" || isPending}
+                      className="rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                    >
+                      {isPending ? "⏳ Pending" : locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
+                    </button>
+                  </div>
                 </div>
                 {caution && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">⚠ {caution}</p>}
                 {!isPending && (
@@ -1519,7 +1733,7 @@ function FreeAgentsSection({
                     candidates={rankedCandidates(bench, lookup)}
                     phaseFor={phaseFor}
                     locked={locked}
-                    onPick={(dropPlayer) => onAdd(p, dropPlayer)}
+                    onPick={(dropPlayer) => onAdd(p, dropPlayer, bidAmount)}
                   />
                 )}
               </li>
