@@ -127,6 +127,11 @@ interface EspnTeam {
     status: string;
     processDate: number;
     items: Array<{ playerId: number; type: string }>;
+    // Confirmed against a real captured pending FAAB claim (bidAmount: 5) —
+    // absent/0 on a rotating-priority league's own pending claims, never
+    // observed null there, but kept optional since a non-FAAB league was
+    // never confirmed to omit the key entirely vs. sending 0.
+    bidAmount?: number;
   }>;
   // Confirmed against a real mTransactions2 capture of the league's own
   // "Transaction Counter" page — this is the exact same per-team object
@@ -386,6 +391,10 @@ export interface EspnPendingTransaction {
   status: string;
   processDate: string; // ISO — converted from ESPN's epoch-ms at parse time
   items: Array<{ espnPlayerId: number; type: string }>;
+  // Only meaningful in a FAAB league — null (not 0) when ESPN doesn't send
+  // the field at all, matching this project's usual "don't invent a
+  // meaningful-looking default" convention.
+  bidAmount: number | null;
 }
 
 // No new fetch — every field here comes from the same mSettings view
@@ -602,6 +611,7 @@ export async function getEspnTeamRosterDetailed(
       status: t.status,
       processDate: new Date(t.processDate).toISOString(),
       items: t.items.map((i) => ({ espnPlayerId: i.playerId, type: i.type })),
+      bidAmount: t.bidAmount ?? null,
     })),
     leagueSize,
     isFaabLeague,
