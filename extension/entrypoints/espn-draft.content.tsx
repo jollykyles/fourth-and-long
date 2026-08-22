@@ -23,6 +23,10 @@ interface DraftPick {
 }
 interface DraftDetailData {
   draftDetail?: { drafted?: boolean; inProgress?: boolean; picks?: DraftPick[] };
+  // Confirmed present on the same real mDraftDetail/draftInit response —
+  // used only for {id, name} to label the other-team picks in the recent-
+  // picks feed below with a real team name instead of a bare number.
+  teams?: Array<{ id?: number; name?: string }>;
 }
 // Confirmed against the real view=draftInit response (1027 players) — the
 // {id, player: {...}} wrapping extractPoolPlayers already handled matched
@@ -130,15 +134,16 @@ export function DraftAssistant() {
   const myTeamIdParam = useEspnUrlParam("teamId");
   const myTeamId = myTeamIdParam ? Number(myTeamIdParam) : null;
   const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
-  const [draftedPlayerIds, setDraftedPlayerIds] = useState<Set<number>>(new Set());
+  // The full pick schedule for the whole draft, not just picks made so
+  // far — confirmed real: a fresh mDraftDetail/draftInit response always
+  // includes every future slot too, each with a fixed teamId and
+  // playerId===UNPICKED_SLOT until filled. Kept as the single source of
+  // truth (rather than a separate "drafted ids" Set) specifically so
+  // "how many picks until mine" can be computed directly from it, not
+  // just "is it my turn right now."
+  const [picks, setPicks] = useState<DraftPick[]>([]);
+  const [teamNamesById, setTeamNamesById] = useState<Map<number, string>>(new Map());
   const [poolSize, setPoolSize] = useState(0);
-  // Fallback source for "is it my turn" before any live WS signal has
-  // arrived (e.g. the page just loaded, or WS reconnaissance never fires
-  // for some reason) — derived from the REST picks array the same way the
-  // old, pre-WS version of this file worked. Once a real SELECTING/CLOCK
-  // message arrives, onClockTeamId below takes over as the live,
-  // authoritative source instead.
-  const [restMyTurn, setRestMyTurn] = useState<boolean | null>(null);
   const [onClockTeamId, setOnClockTeamId] = useState<number | null>(null);
   const [msRemaining, setMsRemaining] = useState<number | null>(null);
   const playerPoolByIdRef = useRef(new Map<number, PoolPlayer>());
@@ -157,8 +162,8 @@ export function DraftAssistant() {
     // e.g. switching which draft you're viewing via in-app navigation,
     // without a page reload — instead of carrying over another draft's
     // stale picks/turn state.
-    setDraftedPlayerIds(new Set());
-    setRestMyTurn(null);
+    setPicks([]);
+    setTeamNamesById(new Map());
     setOnClockTeamId(null);
     setMsRemaining(null);
     setPoolSize(0);
@@ -179,20 +184,16 @@ export function DraftAssistant() {
 
       if (event.data.type === "espn-draft-detail") {
         const data: DraftDetailData = event.data.data;
-        const picks = data.draftDetail?.picks ?? [];
-
-        // Authoritative full-state resync — REPLACES the set rather than
-        // merging, since this is a complete snapshot (mDraftDetail/
-        // draftInit), not an incremental update. Any pick the live WS
-        // stream already told us about should already be reflected here
-        // too by the time the next poll lands.
-        const pickedIds = new Set(
-          picks.filter((p) => p.playerId !== UNPICKED_SLOT).map((p) => p.playerId)
-        );
-        setDraftedPlayerIds(pickedIds);
-
-        const nextPick = picks.find((p) => p.playerId === UNPICKED_SLOT);
-        setRestMyTurn(nextPick ? nextPick.teamId === myTeamId : null);
+        // Authoritative full-state resync — REPLACES rather than merges,
+        // since this is a complete snapshot. Anything the live WS stream
+        // already told us about should already be reflected here too by
+        // the time the next poll lands.
+        setPicks(data.draftDetail?.picks ?? []);
+        const names = new Map<number, string>();
+        for (const t of data.teams ?? []) {
+          if (t.id !== undefined && t.name) names.set(t.id, t.name);
+        }
+        if (names.size > 0) setTeamNamesById(names);
       }
 
       if (event.data.type === "espn-ws-message") {
@@ -203,7 +204,19 @@ export function DraftAssistant() {
         if (!parsed) return;
 
         if (parsed.cmd === "SELECTED") {
-          setDraftedPlayerIds((prev) => (prev.has(parsed.playerId) ? prev : new Set(prev).add(parsed.playerId)));
+          // Fill the earliest still-open slot for that team — snake drafts
+          // always fill in overallPickNumber order, so this is unambiguous
+          // even without the WS message naming a pick number directly.
+          // Silently ignored if the schedule hasn't loaded yet (rare —
+          // the REST poll that supplies it fires on page load, before a
+          // real pick could happen); the next poll resyncs regardless.
+          setPicks((prev) => {
+            const idx = prev.findIndex((p) => p.playerId === UNPICKED_SLOT && p.teamId === parsed.teamId);
+            if (idx === -1) return prev;
+            const next = [...prev];
+            next[idx] = { ...next[idx], playerId: parsed.playerId, lineupSlotId: parsed.lineupSlotId };
+            return next;
+          });
           // We just picked — clear the live "on the clock" state immediately
           // rather than waiting for the next team's SELECTING message, so
           // the panel doesn't keep showing "YOUR PICK" for the few seconds
@@ -232,18 +245,34 @@ export function DraftAssistant() {
 
   if (!myTeamId) return null; // not on a specific team's draft view — nothing to show
 
-  // Live WS signal wins once one has arrived; REST-derived state is only
-  // the pre-WS fallback (see restMyTurn's own comment).
-  const myTurn = onClockTeamId !== null ? onClockTeamId === myTeamId : restMyTurn;
+  const orderedPicks = [...picks].sort((a, b) => (a.overallPickNumber ?? 0) - (b.overallPickNumber ?? 0));
+  const upcoming = orderedPicks.filter((p) => p.playerId === UNPICKED_SLOT);
+  const picksUntilMyTurn = myTeamId !== null ? upcoming.findIndex((p) => p.teamId === myTeamId) : -1;
+  // Live WS signal wins once one has arrived; the schedule-derived count
+  // above is the pre-WS fallback (page just loaded, or a reconnaissance
+  // gap) — same "prefer live, fall back to REST" pattern as before.
+  const myTurn = onClockTeamId !== null ? onClockTeamId === myTeamId : picksUntilMyTurn === 0;
+
   const draftedNames = new Set<string>();
-  for (const id of draftedPlayerIds) {
-    const name = playerPoolByIdRef.current.get(id)?.fullName;
+  for (const p of picks) {
+    if (p.playerId === UNPICKED_SLOT) continue;
+    const name = playerPoolByIdRef.current.get(p.playerId)?.fullName;
     if (name) draftedNames.add(name);
   }
 
+  const recentPicks = orderedPicks
+    .filter((p) => p.playerId !== UNPICKED_SLOT)
+    .slice(-5)
+    .reverse()
+    .map((p) => ({
+      pickNumber: p.overallPickNumber ?? null,
+      playerName: playerPoolByIdRef.current.get(p.playerId)?.fullName ?? `Player #${p.playerId}`,
+      teamName: p.teamId !== undefined ? (teamNamesById.get(p.teamId) ?? `Team ${p.teamId}`) : "—",
+    }));
+
   if (board === null) {
     return (
-      <FloatingPanel platform="espn" title="DRAFT BOARD">
+      <FloatingPanel platform="espn" title="DRAFT ASSISTANT">
         <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading draft board…</p>
       </FloatingPanel>
     );
@@ -253,33 +282,73 @@ export function DraftAssistant() {
   // isn't resolving anything (player pool never arrived, or its shape
   // didn't match), fall back to the full board rather than show nothing.
   const available = draftedNames.size > 0 ? board.filter((p) => !draftedNames.has(p.name)) : board;
+  const topPick = available[0] ?? null;
+  const nextFew = available.slice(1, 6);
 
   return (
-    <FloatingPanel platform="espn" title="DRAFT BOARD">
-      {myTurn !== null && (
-        <div
-          style={{
-            marginBottom: 10,
-            padding: "6px 10px",
-            borderRadius: 6,
-            background: myTurn ? "var(--accent-o)" : "var(--board-raised)",
-            color: myTurn ? "var(--board)" : "var(--chalk-dim)",
-            font: "800 12px var(--font-display)",
-            letterSpacing: "0.03em",
-            textAlign: "center",
-          }}
-        >
-          {myTurn ? "IT'S YOUR PICK" : "WAITING…"}
-          {msRemaining !== null && <span style={{ marginLeft: 6, fontWeight: 700 }}>{formatCountdown(msRemaining)}</span>}
+    <FloatingPanel platform="espn" title="DRAFT ASSISTANT">
+      <div
+        style={{
+          marginBottom: 10,
+          padding: "8px 10px",
+          borderRadius: 6,
+          background: myTurn ? "var(--accent-o)" : "var(--board-raised)",
+          color: myTurn ? "var(--board)" : "var(--chalk-dim)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ font: "800 12px var(--font-display)", letterSpacing: "0.03em" }}>
+            {myTurn
+              ? "YOU'RE UP!"
+              : picksUntilMyTurn > 0
+                ? `${picksUntilMyTurn} pick${picksUntilMyTurn === 1 ? "" : "s"} until you're up`
+                : "WAITING…"}
+          </span>
+          {msRemaining !== null && <span style={{ fontWeight: 700, fontSize: 12 }}>{formatCountdown(msRemaining)}</span>}
         </div>
-      )}
+        {myTurn && topPick && (
+          <div style={{ marginTop: 6 }}>
+            <div style={{ font: "800 14px var(--font-display)" }}>
+              Go get {topPick.name} — {topPick.position}
+              {topPick.team ? ` · ${topPick.team}` : ""}
+            </div>
+            {topPick.reasoningMarkdown && (
+              <p style={{ margin: "2px 0 0", fontSize: 11, opacity: 0.9 }}>{topPick.reasoningMarkdown}</p>
+            )}
+          </div>
+        )}
+        {!myTurn && onClockTeamId !== null && (
+          <p style={{ margin: "4px 0 0", fontSize: 11 }}>
+            {teamNamesById.get(onClockTeamId) ?? `Team ${onClockTeamId}`} is on the clock.
+          </p>
+        )}
+      </div>
+
       {poolSize === 0 && (
         <p style={{ color: "var(--chalk-dim)", fontSize: 11, margin: "0 0 8px" }}>
           Showing the full board — couldn&apos;t confirm who&apos;s drafted yet.
         </p>
       )}
+
+      {recentPicks.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ color: "var(--chalk-dim)", fontSize: 10, letterSpacing: "0.04em", marginBottom: 4 }}>RECENT PICKS</div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            {recentPicks.map((p, i) => (
+              <li key={i} style={{ fontSize: 11, color: "var(--chalk-dim)" }}>
+                {p.pickNumber !== null ? `#${p.pickNumber} ` : ""}
+                {p.teamName} → <span style={{ color: "var(--chalk)" }}>{p.playerName}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div style={{ color: "var(--chalk-dim)", fontSize: 10, letterSpacing: "0.04em", marginBottom: 4 }}>
+        {myTurn ? "OTHER OPTIONS" : "TOP AVAILABLE"}
+      </div>
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-        {available.slice(0, 8).map((p) => (
+        {(myTurn ? nextFew : available.slice(0, 6)).map((p) => (
           <li key={p.sleeperPlayerId} style={{ fontSize: 12, color: "var(--chalk)" }}>
             <span style={{ color: "var(--accent-o)", fontWeight: 700 }}>#{p.rank}</span> {p.name}{" "}
             <span style={{ color: "var(--chalk-dim)" }}>
