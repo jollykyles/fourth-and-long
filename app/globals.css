@@ -1,26 +1,217 @@
 @import "tailwindcss";
 
+/* ---------------------------------------------------------------------
+   "Coach's whiteboard" design system — the same tokens the extension has
+   used all along (extension/lib/tokens.css.ts), extended here into the
+   web app's own foundation so both surfaces read as one product instead
+   of two. Values kept byte-identical to the extension's where they
+   already existed (--board, --chalk, --accent-o, --accent-x, --wire,
+   --radius, --font-display) rather than re-picked.
+   --------------------------------------------------------------------- */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --board-deep: #0a1712;
+  --board: #12211c;
+  --board-raised: #1b2f27;
+  --board-raised-hover: #223a30;
+  --chalk: #f4f1e8;
+  --chalk-dim: #b9c4bc;
+  --chalk-faint: #7c8981;
+  --accent-o: #f2a93b;
+  --accent-o-dim: rgba(242, 169, 59, 0.14);
+  --accent-o-glow: rgba(242, 169, 59, 0.35);
+  --accent-x: #d65b4a;
+  --accent-x-dim: rgba(214, 91, 74, 0.14);
+  --accent-good: #6fb98f;
+  --accent-good-dim: rgba(111, 185, 143, 0.14);
+  --wire: rgba(244, 241, 232, 0.14);
+  --wire-strong: rgba(244, 241, 232, 0.26);
+  --radius: 10px;
+  --radius-lg: 18px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  --shadow-raised: 0 2px 8px rgba(0, 0, 0, 0.4), 0 24px 48px -16px rgba(0, 0, 0, 0.65);
+  --font-display: var(--font-display-raw), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-geist-sans), ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-board-deep: var(--board-deep);
+  --color-board: var(--board);
+  --color-board-raised: var(--board-raised);
+  --color-board-raised-hover: var(--board-raised-hover);
+  --color-chalk: var(--chalk);
+  --color-chalk-dim: var(--chalk-dim);
+  --color-chalk-faint: var(--chalk-faint);
+  --color-accent: var(--accent-o);
+  --color-accent-dim: var(--accent-o-dim);
+  --color-accent-x: var(--accent-x);
+  --color-accent-x-dim: var(--accent-x-dim);
+  --color-accent-good: var(--accent-good);
+  --color-accent-good-dim: var(--accent-good-dim);
+  --color-wire: var(--wire);
+  --color-wire-strong: var(--wire-strong);
+  --radius-card: var(--radius);
+  --radius-card-lg: var(--radius-lg);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-body);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  border-color: var(--wire);
+}
+
+html,
+body {
+  background: var(--board-deep);
+  color: var(--chalk);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-body);
+  /* Two layers: faint vertical yard-line stripes every 120px, plus a warm
+     stadium-light glow settled at the top of the page — pure CSS, no image
+     asset, but it reads immediately as "football field under lights"
+     rather than a flat corporate dark mode. Fixed so it doesn't scroll
+     away from under long pages. */
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 118px, var(--wire) 118px 120px),
+    radial-gradient(ellipse 1200px 600px at 50% -10%, var(--accent-o-dim), transparent 60%),
+    radial-gradient(ellipse 800px 500px at 100% 0%, rgba(111, 185, 143, 0.05), transparent 55%);
+  background-attachment: fixed;
+  background-repeat: repeat, no-repeat, no-repeat;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+::selection {
+  background: var(--accent-o);
+  color: var(--board-deep);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--wire-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--chalk-faint);
+  background-clip: padding-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-o);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------
+   Motion. Every animation this app uses lives here, named once, so no
+   page reinvents its own easing curve or duration.
+   --------------------------------------------------------------------- */
+@keyframes fourthFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fourthPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fourthShimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+@keyframes fourthGlowPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-o-glow);
+  }
+  50% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@keyframes fourthFloatSlow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-fade-up {
+  animation: fourthFadeUp 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-pop-in {
+  animation: fourthPopIn 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.animate-glow-pulse {
+  animation: fourthGlowPulse 2.2s ease-in-out infinite;
+}
+.animate-float-slow {
+  animation: fourthFloatSlow 6s ease-in-out infinite;
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--board-raised) 25%, var(--board-raised-hover) 50%, var(--board-raised) 75%);
+  background-size: 200% 100%;
+  animation: fourthShimmer 1.6s ease-in-out infinite;
+}
+
+/* Staggered entrance for lists — apply .stagger-children to the parent,
+   each direct child fades up in sequence via nth-child delays instead of
+   inline style math scattered through every component that renders a
+   list. Capped at 12 — anything past that just inherits the last delay,
+   which reads as "arrived together," not broken. */
+.stagger-children > * {
+  animation: fourthFadeUp 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.stagger-children > *:nth-child(1) {
+  animation-delay: 0ms;
+}
+.stagger-children > *:nth-child(2) {
+  animation-delay: 40ms;
+}
+.stagger-children > *:nth-child(3) {
+  animation-delay: 80ms;
+}
+.stagger-children > *:nth-child(4) {
+  animation-delay: 120ms;
+}
+.stagger-children > *:nth-child(5) {
+  animation-delay: 160ms;
+}
+.stagger-children > *:nth-child(6) {
+  animation-delay: 200ms;
+}
+.stagger-children > *:nth-child(n + 7) {
+  animation-delay: 240ms;
 }
