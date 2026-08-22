@@ -168,8 +168,24 @@ export function useEspnRoster(
         // lineupSlotId (which ESPN already told us, no matching needed)
         // onto each real match without the backend needing to know about
         // any of those fields.
+        //
+        // name/position/team deliberately come from `roster.players[i]`
+        // (the real ESPN data WE sent as this same result's own input),
+        // never from `r` — the backend's name/position/team are only ever
+        // its own player cache's copy, present when it successfully
+        // resolved a sleeperPlayerId and null whenever it couldn't (an
+        // unmatched rookie, a name it doesn't recognize, any matching
+        // failure at all). A real bug this fixes: that null previously
+        // overwrote the perfectly good name ESPN already gave us, blanking
+        // the whole row instead of just leaving sleeperPlayerId/
+        // isCloseCall (the only fields that actually depend on a
+        // successful match) unset.
         const merged: SyncedRosterPlayer[] = flags.results.map((r, i) => ({
-          ...r,
+          sleeperPlayerId: r.sleeperPlayerId,
+          isCloseCall: r.isCloseCall,
+          name: roster.players[i]?.name ?? r.name,
+          position: roster.players[i]?.position ?? r.position,
+          team: roster.players[i]?.team ?? r.team,
           isStarter: roster.players[i]?.isStarter ?? false,
           injuryStatus: roster.players[i]?.injuryStatus ?? null,
           espnPlayerId: roster.players[i]?.espnPlayerId ?? -1,
