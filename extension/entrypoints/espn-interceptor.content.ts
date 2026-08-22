@@ -305,5 +305,27 @@ export default defineContentScript({
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") pollRoster();
     });
+
+    // Real bug this fixes: espn-draft.content.tsx's live picks tracking
+    // relied entirely on the fantasydraft.espn.com WebSocket's SELECTED
+    // events, with this same 20s pollRoster() as its only reconciliation.
+    // A single missed/late WS message (a brief disconnect, a burst of
+    // fast autodrafted picks, the tab losing focus) left it permanently
+    // wrong for the rest of the draft — not just briefly stale, since
+    // there was nothing forcing a resync sooner than the next 20s tick,
+    // and by then the wrong "N picks until you" and "go get X" (for a
+    // player who'd already been taken) had already been shown. Reusing
+    // the exact same already-confirmed pollRoster/buildRosterPollUrl
+    // rather than inventing a lighter draft-only URL — the risk of a new
+    // untested request shape outweighs the modest payload savings from
+    // trimming unused views, and this is deliberately more aggressive
+    // than anything ESPN's own client does (confirmed: their own draft
+    // room never polls faster than the ambient 20s tick above) because
+    // recommending an already-drafted player is a worse failure than a
+    // few extra requests a second.
+    const DRAFT_POLL_INTERVAL_MS = 4000;
+    setInterval(() => {
+      if (location.pathname.includes("/football/draft")) pollRoster();
+    }, DRAFT_POLL_INTERVAL_MS);
   },
 });
