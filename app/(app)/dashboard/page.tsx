@@ -1185,15 +1185,42 @@ function AutopilotActivitySection({
   error: string | null;
 }) {
   const lastRun = entries?.[0] ?? null;
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalError, setPortalError] = useState<string | null>(null);
+
+  async function openBillingPortal() {
+    setPortalError(null);
+    setPortalLoading(true);
+    try {
+      const res = await fetch("/api/billing/portal", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Couldn't open billing portal.");
+      window.location.href = data.url;
+    } catch (err) {
+      setPortalError(err instanceof Error ? err.message : "Couldn't open billing portal.");
+      setPortalLoading(false);
+    }
+  }
+
   return (
     <section className="flex flex-col gap-3 rounded-card-lg border border-accent/30 bg-accent-dim px-4 py-3.5">
-      <div className="flex items-center gap-2">
-        <span className="relative flex h-2.5 w-2.5 shrink-0">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
-        </span>
-        <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">AUTO-PILOT ACTIVE</h2>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
+          </span>
+          <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">AUTO-PILOT ACTIVE</h2>
+        </div>
+        <button
+          onClick={openBillingPortal}
+          disabled={portalLoading}
+          className="shrink-0 text-xs font-medium text-chalk-dim underline underline-offset-2 transition-colors hover:text-chalk disabled:opacity-50"
+        >
+          {portalLoading ? "Opening…" : "Manage billing"}
+        </button>
       </div>
+      {portalError && <p className="text-xs text-accent-x">{portalError}</p>}
       <div className="flex flex-col gap-1 border-b border-accent/20 pb-3 text-xs">
         <div className="flex items-center justify-between">
           <span className="text-chalk-dim">Last check-in</span>
