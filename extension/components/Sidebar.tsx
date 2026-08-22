@@ -6,6 +6,7 @@ import { DraftPlanSection } from "@/components/sidebar/DraftPlanSection";
 import { DraftBoardSection } from "@/components/sidebar/DraftBoardSection";
 import { InsightsSection } from "@/components/sidebar/InsightsSection";
 import { AutopilotPrompt } from "@/components/AutopilotPrompt";
+import { IconClose } from "@/components/icons";
 
 const SEASON = String(new Date().getFullYear());
 
@@ -69,31 +70,35 @@ export function Sidebar() {
       <button
         onClick={() => setOpen((o) => !o)}
         aria-label="4th & Long"
+        className={open ? "" : "animate-glow-pulse"}
         style={{
           position: "fixed",
           bottom: 16,
           right: 16,
-          width: 44,
-          height: 44,
+          width: 46,
+          height: 46,
           borderRadius: "50%",
-          border: "none",
+          border: "1px solid var(--wire)",
           background: "var(--board)",
-          boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
+          boxShadow: "0 4px 16px rgba(0,0,0,0.45), 0 10px 28px -10px rgba(0,0,0,0.6)",
           cursor: "pointer",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           zIndex: 2147483647,
           fontFamily: "var(--font-body)",
+          transition: "transform 200ms cubic-bezier(0.34,1.56,0.64,1), border-color 200ms ease",
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.transform = "scale(1.07)";
+          e.currentTarget.style.borderColor = "var(--accent-o)";
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.transform = "scale(1)";
+          e.currentTarget.style.borderColor = "var(--wire)";
         }}
       >
-        <svg width="24" height="24" viewBox="0 0 128 128" aria-hidden="true">
-          <circle cx="42" cy="64" r="26" fill="none" stroke="#F2A93B" strokeWidth="16" />
-          <g stroke="#D65B4A" strokeWidth="16" strokeLinecap="round">
-            <line x1="70" y1="38" x2="112" y2="90" />
-            <line x1="112" y1="38" x2="70" y2="90" />
-          </g>
-        </svg>
+        <BrandMark size={24} />
       </button>
 
       <div
@@ -105,11 +110,13 @@ export function Sidebar() {
           width: 400,
           maxWidth: "92vw",
           background: "var(--board)",
+          backgroundImage:
+            "radial-gradient(ellipse 480px 280px at 100% 0%, var(--accent-o-dim), transparent 60%)",
           borderLeft: "1px solid var(--wire)",
-          boxShadow: "-8px 0 32px rgba(0,0,0,0.45)",
+          boxShadow: "-4px 0 16px rgba(0,0,0,0.35), -24px 0 56px -20px rgba(0,0,0,0.65)",
           zIndex: 2147483646,
           transform: open ? "translateX(0)" : "translateX(100%)",
-          transition: "transform 220ms ease",
+          transition: "transform 260ms cubic-bezier(0.16,1,0.3,1)",
           display: "flex",
           flexDirection: "column",
           fontFamily: "var(--font-body)",
@@ -123,15 +130,35 @@ export function Sidebar() {
             padding: "16px 18px 0",
           }}
         >
-          <div style={{ font: "800 15px var(--font-display)", letterSpacing: "0.03em", color: "var(--chalk)" }}>
-            4TH &amp; LONG
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <BrandMark size={18} />
+            <div style={{ font: "800 15px var(--font-display)", letterSpacing: "0.04em", color: "var(--chalk)" }}>
+              4TH &amp; LONG
+            </div>
           </div>
           <button
             onClick={() => setOpen(false)}
             aria-label="Close"
-            style={{ background: "none", border: "none", color: "var(--chalk-dim)", cursor: "pointer", fontSize: 18 }}
+            style={{
+              background: "none",
+              border: "none",
+              color: "var(--chalk-dim)",
+              cursor: "pointer",
+              padding: 4,
+              borderRadius: 6,
+              display: "flex",
+              transition: "color 150ms ease, background 150ms ease",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = "var(--chalk)";
+              e.currentTarget.style.background = "var(--board-raised)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = "var(--chalk-dim)";
+              e.currentTarget.style.background = "none";
+            }}
           >
-            ×
+            <IconClose size={16} />
           </button>
         </div>
 
@@ -153,10 +180,18 @@ export function Sidebar() {
                 borderRadius: 6,
                 border: "none",
                 background: tab === t.key ? "var(--accent-o)" : "transparent",
-                color: tab === t.key ? "var(--board)" : "var(--chalk-dim)",
-                font: "700 10.5px var(--font-body)",
+                color: tab === t.key ? "var(--board-deep)" : "var(--chalk-dim)",
+                font: tab === t.key ? "800 10.5px var(--font-body)" : "700 10.5px var(--font-body)",
                 letterSpacing: "0.02em",
                 cursor: "pointer",
+                boxShadow: tab === t.key ? "0 2px 8px var(--accent-o-dim)" : "none",
+                transition: "background 160ms ease, color 160ms ease, box-shadow 160ms ease",
+              }}
+              onMouseEnter={(e) => {
+                if (tab !== t.key) e.currentTarget.style.color = "var(--chalk)";
+              }}
+              onMouseLeave={(e) => {
+                if (tab !== t.key) e.currentTarget.style.color = "var(--chalk-dim)";
               }}
             >
               {t.label}
@@ -164,7 +199,7 @@ export function Sidebar() {
           ))}
         </div>
 
-        <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        <div key={tab} className="animate-fade-up" style={{ flex: 1, overflowY: "auto", padding: 14 }}>
           {tab === "roster" && (
             <RosterSection
               teamId={teamId}
@@ -203,5 +238,22 @@ export function Sidebar() {
         </div>
       </div>
     </>
+  );
+}
+
+// Shared with FloatingPanel.tsx's identical mark — an amber ring + a
+// rust-red X, read as "the 4th-down decision point." Not extracted into a
+// shared component across the two files since each already carries its
+// own local hover-handlers/sizing right around it; duplicating ~8 lines of
+// SVG here is cheaper than threading a shared component through both.
+function BrandMark({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 128 128" aria-hidden="true">
+      <circle cx="42" cy="64" r="26" fill="none" stroke="#F2A93B" strokeWidth="16" />
+      <g stroke="#D65B4A" strokeWidth="16" strokeLinecap="round">
+        <line x1="70" y1="38" x2="112" y2="90" />
+        <line x1="112" y1="38" x2="70" y2="90" />
+      </g>
+    </svg>
   );
 }
