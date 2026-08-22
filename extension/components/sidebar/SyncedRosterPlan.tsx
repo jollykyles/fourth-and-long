@@ -10,6 +10,16 @@ import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/
 import { FREE_AGENT_POSITIONS } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
 
+// Every backend route this file calls that requires a real `leagues` row
+// (suggestions, league activity — unlike the roster itself, which comes
+// straight from intercepting ESPN's own page traffic and needs no backend
+// row at all) returns this exact string when no such row exists yet, i.e.
+// this league was never connected via the AUTOPILOT banner above. Suppressed
+// rather than shown as a red error in those two spots — it's not broken,
+// and the banner already explains what to do; showing the same "not
+// connected" fact three times in one sidebar is just noise.
+const LEAGUE_NOT_CONNECTED_ERROR = "League not found.";
+
 const POSITION_ORDER = ["QB", "RB", "WR", "TE", "D/ST", "K"];
 const SEASON = String(new Date().getFullYear());
 // Mirrors lib/espn/client.ts's IR_SLOT_ID exactly — confirmed via a real
@@ -573,7 +583,9 @@ export function SyncedRosterPlan({
         </section>
       )}
 
-      {suggestionsError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{suggestionsError}</p>}
+      {suggestionsError && suggestionsError !== LEAGUE_NOT_CONNECTED_ERROR && (
+        <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{suggestionsError}</p>
+      )}
       {espnRecommendation && (
         <section>
           <h3 style={sectionHeaderStyle}>ESPN RECOMMENDS</h3>
@@ -620,7 +632,9 @@ export function SyncedRosterPlan({
         </section>
       )}
 
-      {leagueActivityError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{leagueActivityError}</p>}
+      {leagueActivityError && leagueActivityError !== LEAGUE_NOT_CONNECTED_ERROR && (
+        <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{leagueActivityError}</p>
+      )}
       {leagueActivity && leagueActivity.length > 0 && (
         <section>
           <h3 style={sectionHeaderStyle}>LEAGUE ACTIVITY</h3>
