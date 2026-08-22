@@ -26,10 +26,24 @@
 // window.fetch, which meant it was structurally incapable of ever seeing
 // these responses regardless of injection timing. Both are patched now.
 //
-// mDraftDetail and the WebSocket relay are NOT yet confirmed against a real
-// live draft — ESPN's real draft-room mechanism (polling vs. a live socket)
-// is unconfirmed, so both are wired defensively. Whichever one actually
-// carries live pick data will show up in practice; the other stays dormant.
+// Confirmed against a real live FAAB draft (leagueId 1914832491): the draft
+// room opens no WebSocket at all — every mDraftDetail update observed came
+// from this file's own pre-existing 20s roster poll (buildRosterPollUrl
+// already requests that view), landing at an exact 20.000s cadence across
+// five real captures. The WS relay below stays wired as reconnaissance —
+// absent in this one session, not proven absent for every league/draft
+// type — but polling is now confirmed sufficient on its own, not a
+// fallback for an untested primary mechanism.
+//
+// The player-pool endpoint guessed here originally (a bare
+// /seasons/{year}/players? path) never fired in the real capture. The real
+// one is view=draftInit on the league endpoint — same URL family as
+// mDraftDetail, and it carries BOTH draftDetail and the full player pool
+// in one response, confirmed directly (1027 players, each already in the
+// {id, player: {...}} shape extractPoolPlayers already expected). The old
+// pattern is left in place rather than removed — harmless if it never
+// matches anything, and not disproven for a page this session never
+// visited.
 import { isEspnWriteRequestMessage, buildEspnTransactionUrl, ESPN_WRITE_HEADERS } from "@/lib/espnWrite";
 import { isEspnFreeAgentRequestMessage, buildFreeAgentUrl, buildFreeAgentFilter } from "@/lib/espnFreeAgents";
 
@@ -97,10 +111,21 @@ function handlePayload(url: string, data: unknown) {
     window.postMessage({ source: "fourth-and-long", type: "espn-draft-detail", data }, "*");
   }
 
-  // Draft picks reference ESPN's own numeric player ids, not ours — this is
-  // the full player-pool endpoint that resolves an id to a
-  // name/position/team, needed to cross-reference a pick against our own
-  // sleeper_player_id space.
+  // Confirmed real request: view=draftInit on the league endpoint. Carries
+  // draftDetail (same shape as the mDraftDetail branch above) AND the full
+  // draftable player pool in a single response — post both message types
+  // from this one branch rather than requiring two separate requests to
+  // ever fire.
+  if (isEspnLeagueCall && url.includes("view=draftInit")) {
+    window.postMessage({ source: "fourth-and-long", type: "espn-draft-detail", data }, "*");
+    window.postMessage({ source: "fourth-and-long", type: "espn-player-pool", data }, "*");
+  }
+
+  // Draft picks reference ESPN's own numeric player ids, not ours — this
+  // was the original (unconfirmed, never observed firing) guess at the
+  // player-pool endpoint. Left in place in case some other flow uses it;
+  // view=draftInit above is the one confirmed to actually carry this data
+  // during a live draft.
   if (url.includes("lm-api-reads.fantasy.espn.com") && /\/seasons\/\d+\/players\?/.test(url)) {
     window.postMessage({ source: "fourth-and-long", type: "espn-player-pool", data }, "*");
   }

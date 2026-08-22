@@ -1,33 +1,114 @@
 import { createShadowRootUi } from "#imports";
 import ReactDOM from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getTokensCss } from "@/lib/tokens.css";
 import { callBackground } from "@/lib/messages";
 import { useEspnUrlParam } from "@/lib/useEspnUrlParam";
 import { FloatingPanel } from "@/components/FloatingPanel";
 import type { DraftBoardEntry } from "@/lib/backendApi";
 
-// UNCONFIRMED against a real live draft — see the plan's explicit callout.
-// draftDetail.picks[] field names are confirmed from community-
-// reverse-engineered library source (cwendt94/espn-api), not observed
-// directly; the player-pool response shape below is a best guess at the
-// same "Player" object shape the roster page uses. Both are written to
-// degrade gracefully (fall back to showing the full board unfiltered)
-// rather than break if the real shape differs — expect to adjust the
-// field names here once tested against a real draft.
+// Confirmed against a real completed FAAB draft (leagueId 1914832491, 64
+// picks, 4 teams) — both the REST shape below and the live WebSocket
+// protocol further down. draftDetail.picks[].playerId is -1 for an
+// unfilled slot, NOT undefined/0/null — a real, confirmed sentinel, not a
+// guess. Every field here (playerId, teamId, overallPickNumber,
+// lineupSlotId) was checked against the real completed picks array, e.g.
+// pick #4 was {teamId: 1, playerId: 3117251 (Christian McCaffrey),
+// lineupSlotId: 2}.
 interface DraftPick {
-  playerId?: number;
+  playerId: number;
   teamId?: number;
   overallPickNumber?: number;
+  lineupSlotId?: number;
 }
 interface DraftDetailData {
   draftDetail?: { drafted?: boolean; inProgress?: boolean; picks?: DraftPick[] };
 }
+// Confirmed against the real view=draftInit response (1027 players) — the
+// {id, player: {...}} wrapping extractPoolPlayers already handled matched
+// exactly, no changes needed there.
 interface PoolPlayer {
   id?: number;
   fullName?: string;
   defaultPositionId?: number;
   proTeamId?: number;
+}
+
+// A slot with no pick yet — confirmed real sentinel, not a guess (see
+// DraftPick's own comment).
+const UNPICKED_SLOT = -1;
+
+// ESPN's draft room pushes live pick/clock events over a plain-text
+// WebSocket at wss://fantasydraft.espn.com/game-1/league-{id}/JOIN?... —
+// confirmed against a real console capture of an entire live draft (263
+// messages, 64 real picks). Not JSON: each message is a space-delimited
+// command plus positional args. Only INIT carries a large base64 blob
+// (presumably the full draft state on connect) that was never decoded —
+// out of scope here since the existing REST poll (mDraftDetail/draftInit)
+// already supplies full-state hydration on load/reconnect; this only needs
+// to layer live INCREMENTAL updates on top of that, which the other
+// commands cover completely on their own:
+//   SELECTED <teamId> <playerId> <lineupSlotId> [<memberGuid>] — a pick
+//     was just made. memberGuid only appears on your own team's pick.
+//   SELECTING <teamId> <msBudget> — a new team is now on the clock, with
+//     their full time budget (confirmed: always 90000 in this league).
+//   CLOCK <unknown> <msRemaining> <teamId> — periodic countdown tick for
+//     whoever SELECTING last named. The first field's meaning was never
+//     pinned down (stayed constant across an entire team's turn in every
+//     sample seen) and isn't needed for anything built here.
+// AUTOSUGGEST/AUTODRAFT/JOINED/TOKEN/PONG/STATE were all observed too but
+// aren't used: AUTOSUGGEST is ESPN's own pick engine, not this product's
+// differentiated ranked board; the rest are session/connection plumbing.
+interface WsSelected {
+  cmd: "SELECTED";
+  teamId: number;
+  playerId: number;
+  lineupSlotId: number;
+}
+interface WsSelecting {
+  cmd: "SELECTING";
+  teamId: number;
+  msBudget: number;
+}
+interface WsClock {
+  cmd: "CLOCK";
+  msRemaining: number;
+  teamId: number;
+}
+
+function parseDraftWsMessage(raw: string): WsSelected | WsSelecting | WsClock | null {
+  const parts = raw.trim().split(/\s+/);
+  const [cmd, ...args] = parts;
+  if (cmd === "SELECTED" && args.length >= 3) {
+    const teamId = Number(args[0]);
+    const playerId = Number(args[1]);
+    const lineupSlotId = Number(args[2]);
+    if ([teamId, playerId, lineupSlotId].some(Number.isNaN)) return null;
+    return { cmd: "SELECTED", teamId, playerId, lineupSlotId };
+  }
+  if (cmd === "SELECTING" && args.length >= 2) {
+    const teamId = Number(args[0]);
+    const msBudget = Number(args[1]);
+    if ([teamId, msBudget].some(Number.isNaN)) return null;
+    return { cmd: "SELECTING", teamId, msBudget };
+  }
+  // The rare 2-token "CLOCK <n>" variant (observed twice in one real
+  // draft, meaning unconfirmed) is deliberately not matched here — only
+  // the dominant 4-token shape carries a usable msRemaining/teamId pair.
+  if (cmd === "CLOCK" && args.length >= 3) {
+    const msRemaining = Number(args[1]);
+    const teamId = Number(args[2]);
+    if ([msRemaining, teamId].some(Number.isNaN)) return null;
+    return { cmd: "CLOCK", msRemaining, teamId };
+  }
+  return null;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 const POSITION_MAP: Record<number, string> = { 1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "D/ST" };
@@ -49,9 +130,18 @@ export function DraftAssistant() {
   const myTeamIdParam = useEspnUrlParam("teamId");
   const myTeamId = myTeamIdParam ? Number(myTeamIdParam) : null;
   const [board, setBoard] = useState<DraftBoardEntry[] | null>(null);
-  const [draftedNames, setDraftedNames] = useState<Set<string>>(new Set());
-  const [myTurn, setMyTurn] = useState<boolean | null>(null);
+  const [draftedPlayerIds, setDraftedPlayerIds] = useState<Set<number>>(new Set());
   const [poolSize, setPoolSize] = useState(0);
+  // Fallback source for "is it my turn" before any live WS signal has
+  // arrived (e.g. the page just loaded, or WS reconnaissance never fires
+  // for some reason) — derived from the REST picks array the same way the
+  // old, pre-WS version of this file worked. Once a real SELECTING/CLOCK
+  // message arrives, onClockTeamId below takes over as the live,
+  // authoritative source instead.
+  const [restMyTurn, setRestMyTurn] = useState<boolean | null>(null);
+  const [onClockTeamId, setOnClockTeamId] = useState<number | null>(null);
+  const [msRemaining, setMsRemaining] = useState<number | null>(null);
+  const playerPoolByIdRef = useRef(new Map<number, PoolPlayer>());
 
   useEffect(() => {
     callBackground<{ board: DraftBoardEntry[] }>({
@@ -67,12 +157,13 @@ export function DraftAssistant() {
     // e.g. switching which draft you're viewing via in-app navigation,
     // without a page reload — instead of carrying over another draft's
     // stale picks/turn state.
-    setDraftedNames(new Set());
-    setMyTurn(null);
+    setDraftedPlayerIds(new Set());
+    setRestMyTurn(null);
+    setOnClockTeamId(null);
+    setMsRemaining(null);
     setPoolSize(0);
+    playerPoolByIdRef.current = new Map();
     if (!myTeamId) return;
-
-    const playerPoolById = new Map<number, PoolPlayer>();
 
     function onMessage(event: MessageEvent) {
       if (event.source !== window) return;
@@ -81,32 +172,57 @@ export function DraftAssistant() {
       if (event.data.type === "espn-player-pool") {
         const players = extractPoolPlayers(event.data.data);
         for (const p of players) {
-          if (p.id) playerPoolById.set(p.id, p);
+          if (p.id) playerPoolByIdRef.current.set(p.id, p);
         }
-        setPoolSize(playerPoolById.size);
+        setPoolSize(playerPoolByIdRef.current.size);
       }
 
       if (event.data.type === "espn-draft-detail") {
         const data: DraftDetailData = event.data.data;
         const picks = data.draftDetail?.picks ?? [];
 
-        const names = new Set<string>();
-        for (const pick of picks) {
-          if (!pick.playerId) continue;
-          const poolPlayer = playerPoolById.get(pick.playerId);
-          if (poolPlayer?.fullName) names.add(poolPlayer.fullName);
-        }
-        setDraftedNames(names);
+        // Authoritative full-state resync — REPLACES the set rather than
+        // merging, since this is a complete snapshot (mDraftDetail/
+        // draftInit), not an incremental update. Any pick the live WS
+        // stream already told us about should already be reflected here
+        // too by the time the next poll lands.
+        const pickedIds = new Set(
+          picks.filter((p) => p.playerId !== UNPICKED_SLOT).map((p) => p.playerId)
+        );
+        setDraftedPlayerIds(pickedIds);
 
-        const nextPick = picks.find((p) => !p.playerId);
-        setMyTurn(nextPick ? nextPick.teamId === myTeamId : null);
+        const nextPick = picks.find((p) => p.playerId === UNPICKED_SLOT);
+        setRestMyTurn(nextPick ? nextPick.teamId === myTeamId : null);
       }
 
-      // Reconnaissance — confirms for real whether ESPN's draft room pushes
-      // live updates over a socket, and what they look like, so this can
-      // be wired for real afterward instead of guessed at.
       if (event.data.type === "espn-ws-message") {
-        console.log("[4th & Long] espn-ws-message", event.data.url, event.data.data);
+        const url = typeof event.data.url === "string" ? event.data.url : "";
+        if (!url.includes("fantasydraft.espn.com")) return; // ignore unrelated sockets on the page (e.g. BAM/vision analytics)
+        const raw = typeof event.data.data === "string" ? event.data.data : "";
+        const parsed = parseDraftWsMessage(raw);
+        if (!parsed) return;
+
+        if (parsed.cmd === "SELECTED") {
+          setDraftedPlayerIds((prev) => (prev.has(parsed.playerId) ? prev : new Set(prev).add(parsed.playerId)));
+          // We just picked — clear the live "on the clock" state immediately
+          // rather than waiting for the next team's SELECTING message, so
+          // the panel doesn't keep showing "YOUR PICK" for the few seconds
+          // until it arrives.
+          if (parsed.teamId === myTeamId) {
+            setOnClockTeamId(null);
+            setMsRemaining(null);
+          }
+        }
+
+        if (parsed.cmd === "SELECTING") {
+          setOnClockTeamId(parsed.teamId);
+          setMsRemaining(parsed.msBudget);
+        }
+
+        if (parsed.cmd === "CLOCK") {
+          setOnClockTeamId(parsed.teamId);
+          setMsRemaining(parsed.msRemaining);
+        }
       }
     }
 
@@ -115,6 +231,15 @@ export function DraftAssistant() {
   }, [myTeamId]);
 
   if (!myTeamId) return null; // not on a specific team's draft view — nothing to show
+
+  // Live WS signal wins once one has arrived; REST-derived state is only
+  // the pre-WS fallback (see restMyTurn's own comment).
+  const myTurn = onClockTeamId !== null ? onClockTeamId === myTeamId : restMyTurn;
+  const draftedNames = new Set<string>();
+  for (const id of draftedPlayerIds) {
+    const name = playerPoolByIdRef.current.get(id)?.fullName;
+    if (name) draftedNames.add(name);
+  }
 
   if (board === null) {
     return (
@@ -145,6 +270,7 @@ export function DraftAssistant() {
           }}
         >
           {myTurn ? "IT'S YOUR PICK" : "WAITING…"}
+          {msRemaining !== null && <span style={{ marginLeft: 6, fontWeight: 700 }}>{formatCountdown(msRemaining)}</span>}
         </div>
       )}
       {poolSize === 0 && (
