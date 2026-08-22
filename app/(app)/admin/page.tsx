@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { IconSpinner } from "@/components/icons";
 
 interface AdminLeague {
   id: string;
@@ -108,32 +109,36 @@ export default function AdminPage() {
   if (error) {
     return (
       <main className="mx-auto max-w-2xl px-6 py-16 text-center">
-        <p className="text-red-600">{error}</p>
+        <p className="text-accent-x">{error}</p>
       </main>
     );
   }
   if (!data) {
-    return <main className="mx-auto max-w-4xl px-6 py-16 text-sm text-zinc-500">Loading…</main>;
+    return (
+      <main className="mx-auto flex max-w-4xl items-center gap-2 px-6 py-16 text-sm text-chalk-dim">
+        <IconSpinner size={14} /> Loading…
+      </main>
+    );
   }
 
   const emailByUserId = new Map(data.profiles.map((p) => [p.id, p.email]));
 
   return (
-    <main className="mx-auto flex max-w-4xl flex-col gap-10 px-6 py-12">
+    <main className="animate-fade-up mx-auto flex max-w-4xl flex-col gap-10 px-6 py-12">
       <div>
-        <h1 className="text-xl font-semibold">Admin</h1>
-        <p className="mt-1 text-sm text-zinc-500">
+        <h1 className="font-display text-2xl font-extrabold tracking-wide text-chalk">ADMIN</h1>
+        <p className="mt-1 text-sm text-chalk-dim">
           Manual controls that stand in for real billing (Lemon Squeezy isn&apos;t wired up yet) and abuse
           prevention while this stays invite-only.
         </p>
       </div>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Site settings</h2>
-        <div className="flex items-center justify-between rounded-md border border-zinc-200 px-4 py-3 dark:border-zinc-800">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Site settings</h2>
+        <div className="flex items-center justify-between rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3.5">
           <div>
-            <div className="text-sm font-medium">New signups</div>
-            <p className="mt-0.5 text-xs text-zinc-500">
+            <div className="text-sm font-medium text-chalk">New signups</div>
+            <p className="mt-0.5 max-w-md text-xs text-chalk-dim">
               Blocks the signup page&apos;s own form. Does NOT block a direct call to Supabase&apos;s Auth API — for
               that, also disable &quot;Allow new users to sign up&quot; in the Supabase Dashboard (Authentication →
               Sign In / Providers → Email).
@@ -142,8 +147,8 @@ export default function AdminPage() {
           <button
             onClick={toggleSignups}
             disabled={busyId === "signups"}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
-              data.signupsEnabled ? "bg-emerald-600 text-white" : "bg-red-600 text-white"
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+              data.signupsEnabled ? "bg-accent-good text-board-deep" : "bg-accent-x text-board-deep"
             }`}
           >
             {data.signupsEnabled ? "Open" : "Closed"}
@@ -152,17 +157,17 @@ export default function AdminPage() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Users</h2>
-        <ul className="flex flex-col gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Users</h2>
+        <ul className="stagger-children flex flex-col gap-2">
           {data.profiles.map((p) => (
-            <li key={p.id} className="flex items-center justify-between gap-3 rounded-md border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
-              <span className="min-w-0 truncate">{p.email}</span>
+            <li key={p.id} className="flex items-center justify-between gap-3 rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3 text-sm transition-colors hover:border-wire-strong">
+              <span className="min-w-0 truncate text-chalk">{p.email}</span>
               <div className="flex shrink-0 gap-2">
                 <button
                   onClick={() => toggleUserFlag(p, "autopilotAdminGrant")}
                   disabled={busyId === p.id + "autopilotAdminGrant"}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
-                    p.autopilot_admin_grant ? "bg-indigo-600 text-white" : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    p.autopilot_admin_grant ? "bg-accent text-board-deep" : "bg-board text-chalk-dim"
                   }`}
                 >
                   Auto-Pilot grant {p.autopilot_admin_grant ? "on" : "off"}
@@ -170,8 +175,8 @@ export default function AdminPage() {
                 <button
                   onClick={() => toggleUserFlag(p, "isAdmin")}
                   disabled={busyId === p.id + "isAdmin"}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
-                    p.is_admin ? "bg-indigo-600 text-white" : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    p.is_admin ? "bg-accent text-board-deep" : "bg-board text-chalk-dim"
                   }`}
                 >
                   Admin {p.is_admin ? "on" : "off"}
@@ -183,15 +188,15 @@ export default function AdminPage() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Leagues</h2>
-        <ul className="flex flex-col gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Leagues</h2>
+        <ul className="stagger-children flex flex-col gap-2">
           {data.leagues.map((l) => (
-            <li key={l.id} className="flex items-center justify-between gap-3 rounded-md border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
+            <li key={l.id} className="flex items-center justify-between gap-3 rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3 text-sm transition-colors hover:border-wire-strong">
               <div className="min-w-0">
-                <div className="truncate font-medium">
-                  {l.league_name} <span className="font-normal text-zinc-500">({l.season})</span>
+                <div className="truncate font-medium text-chalk">
+                  {l.league_name} <span className="font-normal text-chalk-dim">({l.season})</span>
                 </div>
-                <div className="mt-0.5 truncate text-xs text-zinc-500">
+                <div className="mt-0.5 truncate text-xs text-chalk-dim">
                   {emailByUserId.get(l.user_id) ?? l.user_id} · {l.platform}
                   {l.espn_league_id ? ` · espn ${l.espn_league_id} (team ${l.espn_team_id})` : ""}
                 </div>
@@ -199,8 +204,8 @@ export default function AdminPage() {
               <button
                 onClick={() => toggleLeagueAutopilot(l)}
                 disabled={busyId === l.id}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
-                  l.autopilot_enabled ? "bg-indigo-600 text-white" : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  l.autopilot_enabled ? "bg-accent text-board-deep" : "bg-board text-chalk-dim"
                 }`}
               >
                 Auto-Pilot {l.autopilot_enabled ? "on" : "off"}
