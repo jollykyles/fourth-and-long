@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { IconAlertTriangle, IconCheckCircle, IconSpinner } from "@/components/icons";
 
 const EXTENSION_ID = process.env.NEXT_PUBLIC_EXTENSION_ID;
 
@@ -55,31 +56,35 @@ export default function ExtensionConnectPage() {
   }, []);
 
   return (
-    <main className="mx-auto max-w-sm px-6 py-16 text-center">
-      {status === "sending" && <p className="text-zinc-500">Connecting to the extension…</p>}
+    <main className="animate-fade-up mx-auto flex max-w-sm flex-col items-center gap-3 px-6 py-16 text-center">
+      {status === "sending" && (
+        <>
+          <IconSpinner size={28} className="text-accent" />
+          <p className="mt-1 text-chalk-dim">Connecting to the extension…</p>
+        </>
+      )}
 
       {status === "success" && (
         <>
-          <h1 className="text-xl font-semibold">Connected</h1>
-          <p className="mt-2 text-sm text-zinc-500">
-            You can close this tab and head to your ESPN or Sleeper roster page.
-          </p>
+          <IconCheckCircle size={36} className="text-accent-good" />
+          <h1 className="font-display text-xl font-extrabold tracking-wide text-chalk">Connected</h1>
+          <p className="text-sm text-chalk-dim">You can close this tab and head to your ESPN or Sleeper roster page.</p>
         </>
       )}
 
       {status === "no-extension" && (
         <>
-          <h1 className="text-xl font-semibold">Extension not found</h1>
-          <p className="mt-2 text-sm text-zinc-500">
-            Install the 4th &amp; Long extension first, then reopen this page.
-          </p>
+          <IconAlertTriangle size={32} className="text-accent" />
+          <h1 className="font-display text-xl font-extrabold tracking-wide text-chalk">Extension not found</h1>
+          <p className="text-sm text-chalk-dim">Install the 4th &amp; Long extension first, then reopen this page.</p>
         </>
       )}
 
       {status === "error" && (
         <>
-          <h1 className="text-xl font-semibold">Couldn&apos;t connect</h1>
-          <p className="mt-2 text-sm text-red-600">{errorMessage}</p>
+          <IconAlertTriangle size={32} className="text-accent-x" />
+          <h1 className="font-display text-xl font-extrabold tracking-wide text-chalk">Couldn&apos;t connect</h1>
+          <p className="text-sm text-accent-x">{errorMessage}</p>
         </>
       )}
     </main>
