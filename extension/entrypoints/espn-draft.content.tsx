@@ -27,6 +27,14 @@ interface DraftDetailData {
   // used only for {id, name} to label the other-team picks in the recent-
   // picks feed below with a real team name instead of a bare number.
   teams?: Array<{ id?: number; name?: string }>;
+  // Also already present in the same response (mSettings is part of the
+  // same view bundle buildRosterPollUrl requests) — lineupSlotCounts is
+  // keyed by lineupSlotId as a string, mirrors lib/espn/client.ts's own
+  // EspnLeagueSettingsSummary on the web app side exactly. Used only to
+  // know how many starting slots exist per position, for the roster-needs
+  // tracking below — not fetched specially for this, it was already
+  // arriving unused.
+  settings?: { rosterSettings?: { lineupSlotCounts?: Record<string, number> } };
 }
 // Confirmed against the real view=draftInit response (1027 players) — the
 // {id, player: {...}} wrapping extractPoolPlayers already handled matched
@@ -117,6 +125,29 @@ function formatCountdown(ms: number): string {
 
 const POSITION_MAP: Record<number, string> = { 1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "D/ST" };
 
+// lineupSlotId space — a different numbering from POSITION_MAP's
+// defaultPositionId space despite overlapping numbers, mirrors
+// lib/espn/client.ts's SINGLE_POSITION_LINEUP_SLOTS exactly (duplicated
+// here rather than imported — this file already keeps its own small
+// mirrored constants for the extension/web boundary, same as
+// SyncedRosterPlan.tsx's identical IR_SLOT_ID). Only the single-position
+// starting slots — FLEX (23) is deliberately excluded, same reasoning as
+// everywhere else this split shows up: "how many FLEX-only spots are open"
+// isn't a single position to track a need against.
+const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB", 4: "WR", 6: "TE", 16: "D/ST", 17: "K" };
+
+// How many of each position this league's starting lineup requires —
+// summed from lineupSlotCounts, keyed by the same position labels
+// DraftBoardEntry.position already uses. Bench/IR/FLEX slots don't count
+// toward any single position's requirement (see the const above).
+function startingRequirementsByPosition(lineupSlotCounts: Record<string, number> | undefined): Record<string, number> {
+  const requirements: Record<string, number> = {};
+  for (const [slotIdStr, position] of Object.entries(SINGLE_POSITION_LINEUP_SLOTS)) {
+    requirements[position] = lineupSlotCounts?.[slotIdStr] ?? 0;
+  }
+  return requirements;
+}
+
 function extractPoolPlayers(data: unknown): PoolPlayer[] {
   if (Array.isArray(data)) return data as PoolPlayer[];
   if (data && typeof data === "object") {
@@ -143,6 +174,7 @@ export function DraftAssistant() {
   // just "is it my turn right now."
   const [picks, setPicks] = useState<DraftPick[]>([]);
   const [teamNamesById, setTeamNamesById] = useState<Map<number, string>>(new Map());
+  const [lineupSlotCounts, setLineupSlotCounts] = useState<Record<string, number> | undefined>(undefined);
   const [poolSize, setPoolSize] = useState(0);
   const [onClockTeamId, setOnClockTeamId] = useState<number | null>(null);
   const [msRemaining, setMsRemaining] = useState<number | null>(null);
@@ -164,6 +196,7 @@ export function DraftAssistant() {
     // stale picks/turn state.
     setPicks([]);
     setTeamNamesById(new Map());
+    setLineupSlotCounts(undefined);
     setOnClockTeamId(null);
     setMsRemaining(null);
     setPoolSize(0);
@@ -194,6 +227,9 @@ export function DraftAssistant() {
           if (t.id !== undefined && t.name) names.set(t.id, t.name);
         }
         if (names.size > 0) setTeamNamesById(names);
+        if (data.settings?.rosterSettings?.lineupSlotCounts) {
+          setLineupSlotCounts(data.settings.rosterSettings.lineupSlotCounts);
+        }
       }
 
       if (event.data.type === "espn-ws-message") {
@@ -270,6 +306,29 @@ export function DraftAssistant() {
       teamName: p.teamId !== undefined ? (teamNamesById.get(p.teamId) ?? `Team ${p.teamId}`) : "—",
     }));
 
+  // Own-roster composition, resolved the same way recentPicks resolves
+  // names: playerId → pool entry → defaultPositionId → POSITION_MAP. Used
+  // to know which starting slots are still unfilled, not to model bench
+  // depth or roster value overall.
+  const myRoster = orderedPicks
+    .filter((p) => p.teamId === myTeamId && p.playerId !== UNPICKED_SLOT)
+    .map((p) => {
+      const pooled = playerPoolByIdRef.current.get(p.playerId);
+      return {
+        playerId: p.playerId,
+        name: pooled?.fullName ?? `Player #${p.playerId}`,
+        position: pooled?.defaultPositionId !== undefined ? (POSITION_MAP[pooled.defaultPositionId] ?? "?") : "?",
+      };
+    });
+  const positionCounts: Record<string, number> = {};
+  for (const rp of myRoster) {
+    positionCounts[rp.position] = (positionCounts[rp.position] ?? 0) + 1;
+  }
+  const startingRequirements = startingRequirementsByPosition(lineupSlotCounts);
+  const neededPositions = Object.entries(startingRequirements)
+    .filter(([position, required]) => (positionCounts[position] ?? 0) < required)
+    .map(([position]) => position);
+
   if (board === null) {
     return (
       <FloatingPanel platform="espn" title="DRAFT ASSISTANT">
@@ -282,8 +341,14 @@ export function DraftAssistant() {
   // isn't resolving anything (player pool never arrived, or its shape
   // didn't match), fall back to the full board rather than show nothing.
   const available = draftedNames.size > 0 ? board.filter((p) => !draftedNames.has(p.name)) : board;
-  const topPick = available[0] ?? null;
-  const nextFew = available.slice(1, 6);
+  // First-pass need-aware bias, not a full value-based-drafting optimizer:
+  // once a starting slot at some position is still unfilled, recommend the
+  // best-ranked available player at THAT position rather than pure best-
+  // available overall — `available` is already rank-ordered, so this is
+  // just "first match at a needed position, else fall back to best overall."
+  const needyTopPick = neededPositions.length > 0 ? (available.find((p) => neededPositions.includes(p.position)) ?? null) : null;
+  const topPick = needyTopPick ?? available[0] ?? null;
+  const nextFew = available.filter((p) => p !== topPick).slice(0, 5);
 
   return (
     <FloatingPanel platform="espn" title="DRAFT ASSISTANT">
@@ -328,6 +393,24 @@ export function DraftAssistant() {
         <p style={{ color: "var(--chalk-dim)", fontSize: 11, margin: "0 0 8px" }}>
           Showing the full board — couldn&apos;t confirm who&apos;s drafted yet.
         </p>
+      )}
+
+      {myRoster.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ color: "var(--chalk-dim)", fontSize: 10, letterSpacing: "0.04em", marginBottom: 4 }}>YOUR ROSTER</div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            {myRoster.map((rp) => (
+              <li key={rp.playerId} style={{ fontSize: 11, color: "var(--chalk)" }}>
+                <span style={{ color: "var(--chalk-dim)" }}>{rp.position}</span> {rp.name}
+              </li>
+            ))}
+          </ul>
+          {neededPositions.length > 0 && (
+            <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--accent-o)" }}>
+              Still need: {neededPositions.join(", ")}
+            </p>
+          )}
+        </div>
       )}
 
       {recentPicks.length > 0 && (
