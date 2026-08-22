@@ -792,11 +792,11 @@ function DashboardContent() {
             </h1>
             {activeLeague && <p className="mt-0.5 text-sm text-chalk-dim">{activeLeague.league_name}</p>}
           </div>
+          {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
           {activeLeague?.autopilot_enabled && (
             <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
           )}
           {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
-          {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
         </aside>
 
         {/* MAIN — the actual roster and the moves you can make on it right
