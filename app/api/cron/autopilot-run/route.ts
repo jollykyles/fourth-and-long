@@ -6,6 +6,7 @@ import { IR_SLOT_ID } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
+import { computeFaabBid, type FaabAggressiveness } from "@/lib/autopilot/faabBid";
 import { getNflState } from "@/lib/sleeper/client";
 import { SLEEPER_TO_SCHEMA_SEASON_TYPE } from "@/lib/signals/closeCallFlags";
 import { syncPlayers } from "@/lib/players/sync";
@@ -100,9 +101,11 @@ function isAuthorizedCronRequest(req: Request): boolean {
 // same computation app/api/leagues/[id]/suggestions/route.ts uses to show
 // free, non-executing suggestions to every connected ESPN league — this
 // route is the paid half of that split, not a separate brain). Waiver
-// claims only auto-execute for rotating-priority leagues — see the FAAB
-// branch below for why a FAAB league gets an advisory log entry instead
-// of a real bid.
+// claims auto-execute for both rotating-priority and FAAB leagues — a
+// FAAB claim's bid amount is sized by lib/autopilot/faabBid.ts, using the
+// league's own leagues.faab_bid_aggressiveness setting, and only proceeds
+// when the remaining budget is actually known (falls back to an advisory
+// log entry otherwise — see the FAAB branch below).
 //
 // hasActiveAutopilot fails closed in production today regardless of what
 // runs here — AUTOPILOT_PLAN_VARIANT_ID is unset until real billing exists
@@ -221,6 +224,21 @@ export async function GET(req: Request) {
       const weeklyRemaining = weeklyLimit === null ? Infinity : Math.max(0, weeklyLimit - weeklyUsed);
       const acquisitionsRemaining = Math.min(seasonRemaining, weeklyRemaining);
 
+      // Confirmed via a real captured pending FAAB claim: acquisitionBudget
+      // is the league-wide total, acquisitionBudgetSpent only reflects
+      // ESPN-processed spend — it was never confirmed whether a still-
+      // PENDING bid already counts against it, so this subtracts this
+      // team's own pending FAAB bid amounts too. Worst case if ESPN's own
+      // acquisitionBudgetSpent already includes them, this under-counts
+      // remaining budget (bids smaller than they could be) rather than
+      // over-committing past what's actually left — the safe direction to
+      // be wrong in for spending real budget autonomously.
+      const pendingFaabSpend = detailed.pendingTransactions.reduce((sum, t) => sum + (t.bidAmount ?? 0), 0);
+      let faabBudgetRemaining =
+        detailed.settings.acquisitionBudget === null
+          ? null
+          : Math.max(0, detailed.settings.acquisitionBudget - (detailed.transactionCounter?.acquisitionBudgetSpent ?? 0) - pendingFaabSpend);
+
       let waiversExecuted = 0;
       for (const decision of waiverDecisions) {
         const isFaab = detailed.settings.waiverType === "faab";
@@ -242,23 +260,36 @@ export async function GET(req: Request) {
           });
           continue;
         }
+        // Only meaningful when isFaab — computed even for a rotating-
+        // priority league for simplicity, just unused there.
+        let faabBidAmount: number | null = null;
         if (isFaab) {
-          // No real FAAB claim request has ever been captured/confirmed
-          // here (see lib/espn/write.ts's postEspnWaiverTransaction
-          // comment) — guessing a bid amount to spend a real budget is the
-          // wrong place to break this project's real-capture-only rule.
-          await logEspnAction({
-            userId: league.user_id,
-            actor: "autopilot",
-            leagueId: league.id,
-            espnLeagueId: league.espn_league_id,
-            espnTeamId: league.espn_team_id,
-            action: "autopilot_waiver_advisory",
-            requestPayload: { ...decision },
-            resultStatus: "success",
-            responsePayload: { note: "FAAB league — no bid amount modeled, needs manual review." },
-          });
-          continue;
+          if (faabBudgetRemaining === null || faabBudgetRemaining <= 0) {
+            await logEspnAction({
+              userId: league.user_id,
+              actor: "autopilot",
+              leagueId: league.id,
+              espnLeagueId: league.espn_league_id,
+              espnTeamId: league.espn_team_id,
+              action: "autopilot_waiver_advisory",
+              requestPayload: { ...decision },
+              resultStatus: "success",
+              responsePayload: {
+                note:
+                  faabBudgetRemaining === null
+                    ? "FAAB league — remaining budget unknown, needs manual review."
+                    : "FAAB league — no budget remaining this claim would fit.",
+              },
+            });
+            continue;
+          }
+          // dropRank null (the drop candidate isn't ranked at all) is
+          // treated as the largest possible rank improvement, same
+          // direction as the rest of this project's "unranked is worse
+          // than any ranked player" convention.
+          const rankGap = decision.dropRank === null ? Infinity : Math.max(0, decision.dropRank - decision.addRank);
+          const aggressiveness: FaabAggressiveness = league.faab_bid_aggressiveness === "aggressive" ? "aggressive" : "conservative";
+          faabBidAmount = computeFaabBid(Number.isFinite(rankGap) ? rankGap : 999, faabBudgetRemaining, aggressiveness);
         }
         try {
           // Confirmed via two different real captures: a genuinely
@@ -277,8 +308,9 @@ export async function GET(req: Request) {
                   decision.dropEspnPlayerId,
                   auth
                 )
-              : // isFaab already `continue`s above before reaching here, so this
-                // is always the confirmed rotating-priority (bidAmount: null) case.
+              : // faabBidAmount is null for a rotating-priority league (the
+                // confirmed bidAmount: null case) and a real dollar amount
+                // for FAAB, computed above.
                 await postEspnWaiverTransaction(
                   league.espn_league_id,
                   Number(league.season),
@@ -286,7 +318,7 @@ export async function GET(req: Request) {
                   detailed.scoringPeriodId,
                   decision.addEspnPlayerId,
                   decision.dropEspnPlayerId,
-                  null,
+                  faabBidAmount,
                   auth
                 );
           // Unlike a ROSTER swap, a WAIVER claim going pending is the
@@ -301,11 +333,14 @@ export async function GET(req: Request) {
             espnLeagueId: league.espn_league_id,
             espnTeamId: league.espn_team_id,
             action: "autopilot_waiver_claim",
-            requestPayload: { ...decision },
+            requestPayload: { ...decision, faabBidAmount },
             resultStatus: "success",
             responsePayload: result,
           });
           waiversExecuted++;
+          if (isFaab && faabBidAmount !== null && faabBudgetRemaining !== null) {
+            faabBudgetRemaining -= faabBidAmount;
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : "ESPN rejected this claim.";
           await logEspnAction({

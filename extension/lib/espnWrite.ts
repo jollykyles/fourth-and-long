@@ -31,9 +31,12 @@ export interface EspnTransactionBody {
   type: "ROSTER" | "WAIVER" | "FREEAGENT";
   memberId: string;
   scoringPeriodId: number;
-  executionType: "EXECUTE";
-  items: EspnTransactionItem[];
+  // CANCEL confirmed against a real captured cancellation of a still-
+  // pending WAIVER claim: no items array at all, just relatedTransactionId.
+  executionType: "EXECUTE" | "CANCEL";
+  items?: EspnTransactionItem[];
   bidAmount?: number | null;
+  relatedTransactionId?: string;
 }
 
 export interface EspnTransactionResultItem {
@@ -56,6 +59,19 @@ export function buildEspnTransactionUrl(leagueId: string, season: string, platfo
   return `https://lm-api-writes.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}/transactions/?platformVersion=${platformVersion}`;
 }
 
+// Raises/lowers a still-pending FAAB bid — confirmed against a real
+// captured request, a genuinely different endpoint (and body) than
+// buildEspnTransactionUrl above, not a variant of the same one.
+export function buildEspnUpdateBidUrl(
+  leagueId: string,
+  season: string,
+  teamId: number,
+  pendingTransactionId: string,
+  platformVersion: string
+): string {
+  return `https://lm-api-writes.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}/teams/${teamId}/pendingTransactions/${pendingTransactionId}?platformVersion=${platformVersion}`;
+}
+
 export const ESPN_WRITE_HEADERS = {
   accept: "application/json",
   "content-type": "application/json",
@@ -69,7 +85,11 @@ interface EspnWriteRequestMessage {
   requestId: string;
   leagueId: string;
   season: string;
-  body: EspnTransactionBody;
+  // Mutually exclusive with `body` — when present, the interceptor sends
+  // the bid-update request (a different endpoint entirely) instead of the
+  // transactions/ endpoint `body` would otherwise go to.
+  updateBid?: { teamId: number; pendingTransactionId: string; bidAmount: number };
+  body?: EspnTransactionBody;
 }
 
 interface EspnWriteResponseMessage {
@@ -127,6 +147,45 @@ export function sendEspnTransaction(leagueId: string, season: string, body: Espn
       leagueId,
       season,
       body,
+    };
+    window.postMessage(message, "*");
+  });
+}
+
+// Sibling to sendEspnTransaction — same cross-world relay/response
+// matching, different endpoint (see buildEspnUpdateBidUrl's comment for
+// why this can't just be another `body` shape sent to the same place).
+export function sendEspnUpdateBid(
+  leagueId: string,
+  season: string,
+  teamId: number,
+  pendingTransactionId: string,
+  bidAmount: number
+): Promise<EspnTransactionResult> {
+  const requestId = crypto.randomUUID();
+
+  return new Promise((resolve, reject) => {
+    function onMessage(event: MessageEvent) {
+      if (event.source !== window) return;
+      if (!isEspnWriteResponseMessage(event.data)) return;
+      if (event.data.requestId !== requestId) return;
+      window.removeEventListener("message", onMessage);
+      if (event.data.ok) {
+        resolve(event.data.data as EspnTransactionResult);
+      } else {
+        const message = extractEspnErrorMessage(event.data.data) ?? `ESPN rejected this bid update (status ${event.data.status}).`;
+        reject(new Error(message));
+      }
+    }
+    window.addEventListener("message", onMessage);
+
+    const message: EspnWriteRequestMessage = {
+      source: "fourth-and-long",
+      type: "espn-write-request",
+      requestId,
+      leagueId,
+      season,
+      updateBid: { teamId, pendingTransactionId, bidAmount },
     };
     window.postMessage(message, "*");
   });

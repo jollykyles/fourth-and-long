@@ -106,6 +106,9 @@ interface EspnRosterResponse {
       status: string;
       processDate: number;
       items: Array<{ playerId: number; type: string }>;
+      // Confirmed against a real captured pending FAAB claim (bidAmount: 5)
+      // — see lib/espn/client.ts's identical field on the web app side.
+      bidAmount?: number;
     }>;
     roster?: {
       entries: Array<{
@@ -129,6 +132,9 @@ export interface EspnPendingTransaction {
   status: string;
   processDate: string; // ISO — converted from ESPN's epoch-ms at parse time
   items: Array<{ espnPlayerId: number; type: string }>;
+  // Only meaningful in a FAAB league — null (not 0) when ESPN doesn't send
+  // the field at all.
+  bidAmount: number | null;
 }
 
 export interface EspnParsedRoster {
@@ -226,6 +232,7 @@ export function parseEspnRoster(data: EspnRosterResponse, teamId: number, mySwid
     status: t.status,
     processDate: new Date(t.processDate).toISOString(),
     items: t.items.map((i) => ({ espnPlayerId: i.playerId, type: i.type })),
+    bidAmount: t.bidAmount ?? null,
   }));
 
   return {
