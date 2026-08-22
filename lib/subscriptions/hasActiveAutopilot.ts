@@ -1,11 +1,14 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-// Real entitlement fails closed by construction, not by a special case:
-// AUTOPILOT_PLAN_VARIANT_ID is unset until the Lemon Squeezy product for
-// this tier actually exists (see app/api/webhooks/lemonsqueezy/, currently
-// unbuilt), so the query below can never match a real subscription row
-// until then.
+// Real entitlement fails closed by construction: a "monthly" row only
+// counts while status is "active" AND Stripe's own current_period_end
+// (refreshed on every customer.subscription.updated webhook) hasn't
+// passed — a canceled-but-not-yet-expired subscription still counts
+// (matches how every real subscription product works: canceling stops
+// the next renewal, doesn't yank access already paid for). A "season"
+// row has no per-purchase expiry of its own; every season-pass buyer
+// shares the same admin-set app_settings.season_pass_expires_at cutoff.
 //
 // Two deliberate bypasses on top of the real subscription check:
 //
@@ -19,13 +22,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 //
 // 2. profiles.autopilot_admin_grant — an admin-only, per-user override
 //    (set via the admin center, supabase/migrations/0016_admin_and_
-//    autopilot_grant.sql), for granting a real person real entitlement in
-//    PRODUCTION before Lemon Squeezy is wired up. Unlike bypass #1, this
-//    one deliberately does work in production — it's meant to (the whole
-//    point is letting the founder or an invited tester actually run this
-//    against a real league before checkout exists) — but nothing sets it
-//    except a direct DB write an admin makes, so it can never be self-
-//    granted or triggered by a bot signing up.
+//    autopilot_grant.sql), for granting a real person real entitlement
+//    without a real Stripe purchase — e.g. comping an account, or testing
+//    the product end-to-end in production before charging anyone.
 export async function hasActiveAutopilot(userId: string): Promise<boolean> {
   if (process.env.NODE_ENV !== "production" && process.env.AUTOPILOT_DEV_BYPASS === "true") {
     return true;
@@ -36,16 +35,27 @@ export async function hasActiveAutopilot(userId: string): Promise<boolean> {
   const { data: profile } = await admin.from("profiles").select("autopilot_admin_grant").eq("id", userId).maybeSingle();
   if (profile?.autopilot_admin_grant) return true;
 
-  const variantId = process.env.AUTOPILOT_PLAN_VARIANT_ID;
-  if (!variantId) return false;
+  const nowIso = new Date().toISOString();
 
-  const { data } = await admin
+  const { data: monthly } = await admin
     .from("subscriptions")
     .select("id")
     .eq("user_id", userId)
-    .eq("plan_variant_id", variantId)
-    .in("status", ["active", "on_trial"])
+    .eq("plan", "monthly")
+    .eq("status", "active")
+    .gt("current_period_end", nowIso)
     .maybeSingle();
+  if (monthly) return true;
 
-  return !!data;
+  const { data: season } = await admin
+    .from("subscriptions")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("plan", "season")
+    .eq("status", "active")
+    .maybeSingle();
+  if (!season) return false;
+
+  const { data: settings } = await admin.from("app_settings").select("season_pass_expires_at").eq("id", 1).maybeSingle();
+  return !!settings?.season_pass_expires_at && settings.season_pass_expires_at > nowIso;
 }

@@ -28,6 +28,7 @@ interface Overview {
   leagues: AdminLeague[];
   profiles: AdminProfile[];
   signupsEnabled: boolean;
+  seasonPassExpiresAt: string | null;
 }
 
 // Not linked from anywhere in the app's nav on purpose — reachable only by
@@ -39,6 +40,7 @@ export default function AdminPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [seasonPassDate, setSeasonPassDate] = useState("");
 
   function load() {
     fetch("/api/admin/overview", { cache: "no-store" })
@@ -47,11 +49,36 @@ export default function AdminPage() {
         if (!res.ok) throw new Error(body.error ?? "Not authorized.");
         return body as Overview;
       })
-      .then(setData)
+      .then((body) => {
+        setData(body);
+        // yyyy-mm-dd, what <input type="date"> expects — sliced rather than
+        // reformatted since the ISO string already starts with exactly that.
+        setSeasonPassDate(body.seasonPassExpiresAt ? body.seasonPassExpiresAt.slice(0, 10) : "");
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Something went wrong."));
   }
 
   useEffect(load, []);
+
+  async function saveSeasonPassDate() {
+    setBusyId("seasonPassDate");
+    try {
+      // End of day, not midnight — a Season Pass bought on the cutoff date
+      // itself should still count for that whole day.
+      const iso = seasonPassDate ? new Date(`${seasonPassDate}T23:59:59Z`).toISOString() : null;
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seasonPassExpiresAt: iso }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error ?? "Failed.");
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function toggleLeagueAutopilot(league: AdminLeague) {
     setBusyId(league.id);
@@ -128,8 +155,7 @@ export default function AdminPage() {
       <div>
         <h1 className="font-display text-2xl font-extrabold tracking-wide text-chalk">ADMIN</h1>
         <p className="mt-1 text-sm text-chalk-dim">
-          Manual controls that stand in for real billing (Lemon Squeezy isn&apos;t wired up yet) and abuse
-          prevention while this stays invite-only.
+          Manual overrides for entitlement and abuse prevention, alongside real Stripe-backed billing.
         </p>
       </div>
 
@@ -153,6 +179,30 @@ export default function AdminPage() {
           >
             {data.signupsEnabled ? "Open" : "Closed"}
           </button>
+        </div>
+        <div className="flex items-center justify-between gap-4 rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3.5">
+          <div>
+            <div className="text-sm font-medium text-chalk">Season Pass expires</div>
+            <p className="mt-0.5 max-w-md text-xs text-chalk-dim">
+              The shared cutoff every $20 Season Pass purchase expires on (adjust each year — real week 18 date
+              moves).
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <input
+              type="date"
+              value={seasonPassDate}
+              onChange={(e) => setSeasonPassDate(e.target.value)}
+              className="rounded-card border border-wire bg-board px-2 py-1.5 text-sm text-chalk"
+            />
+            <button
+              onClick={saveSeasonPassDate}
+              disabled={busyId === "seasonPassDate"}
+              className="rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-board-deep transition-colors disabled:opacity-50"
+            >
+              Save
+            </button>
+          </div>
         </div>
       </section>
 

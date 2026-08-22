@@ -17,12 +17,13 @@ export async function GET(req: Request) {
       .select("id, user_id, platform, league_name, season, autopilot_enabled, espn_league_id, espn_team_id, is_active, created_at")
       .order("created_at", { ascending: false }),
     supabase.from("profiles").select("id, email, is_admin, autopilot_admin_grant, created_at").order("created_at", { ascending: false }),
-    supabase.from("app_settings").select("signups_enabled").eq("id", 1).single(),
+    supabase.from("app_settings").select("signups_enabled, season_pass_expires_at").eq("id", 1).single(),
   ]);
 
   return NextResponse.json({
     leagues: leagues ?? [],
     profiles: profiles ?? [],
     signupsEnabled: settings?.signups_enabled ?? true,
+    seasonPassExpiresAt: settings?.season_pass_expires_at ?? null,
   });
 }
