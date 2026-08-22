@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
@@ -9,6 +9,17 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "sent" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  // null while checking — the form stays hidden rather than briefly
+  // flashing open, since the whole point is not letting a signup attempt
+  // slip through during that gap.
+  const [signupsEnabled, setSignupsEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch("/api/system/signups-enabled", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => setSignupsEnabled(data.enabled ?? true))
+      .catch(() => setSignupsEnabled(true));
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,6 +47,27 @@ export default function SignupPage() {
         <h1 className="text-xl font-semibold">Check your email</h1>
         <p className="mt-2 text-sm text-zinc-500">
           We sent a confirmation link to {email}. Click it to finish creating your account.
+        </p>
+      </main>
+    );
+  }
+
+  if (signupsEnabled === null) {
+    return <main className="mx-auto max-w-sm px-6 py-16" />;
+  }
+
+  if (!signupsEnabled) {
+    return (
+      <main className="mx-auto max-w-sm px-6 py-16 text-center">
+        <h1 className="text-xl font-semibold">Signups are closed</h1>
+        <p className="mt-2 text-sm text-zinc-500">
+          4th &amp; Long isn&apos;t open to new accounts right now. Check back soon.
+        </p>
+        <p className="mt-6 text-sm text-zinc-500">
+          Already have an account?{" "}
+          <Link href="/auth/login" className="underline">
+            Log in
+          </Link>
         </p>
       </main>
     );

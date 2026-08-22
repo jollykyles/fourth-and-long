@@ -7,25 +7,38 @@ import { createAdminClient } from "@/lib/supabase/admin";
 // unbuilt), so the query below can never match a real subscription row
 // until then.
 //
-// The one deliberate bypass: AUTOPILOT_DEV_BYPASS, for testing paid-gated
-// features (Swap/Fill on the dashboard) before billing exists, without
-// hand-inserting/deleting a subscriptions row every time. Double-gated on
-// NODE_ENV so it's structurally inert outside local dev — even if this var
-// ever ended up set in a real deployment (copy-pasted into a hosting
-// provider's env dashboard, say, entirely possible since .env.local itself
-// is gitignored and never ships), production still can't honor it. Turn
-// this off (delete the line or set it to anything other than "true" in
-// .env.local) before going live — it is NOT a substitute for the real
-// subscriptions-table check and must not ship live with it on.
+// Two deliberate bypasses on top of the real subscription check:
+//
+// 1. AUTOPILOT_DEV_BYPASS, for testing paid-gated features (Swap/Fill on
+//    the dashboard) before billing exists, without hand-inserting/deleting
+//    a subscriptions row every time. Double-gated on NODE_ENV so it's
+//    structurally inert outside local dev — even if this var ever ended up
+//    set in a real deployment (copy-pasted into a hosting provider's env
+//    dashboard, say, entirely possible since .env.local itself is
+//    gitignored and never ships), production still can't honor it.
+//
+// 2. profiles.autopilot_admin_grant — an admin-only, per-user override
+//    (set via the admin center, supabase/migrations/0016_admin_and_
+//    autopilot_grant.sql), for granting a real person real entitlement in
+//    PRODUCTION before Lemon Squeezy is wired up. Unlike bypass #1, this
+//    one deliberately does work in production — it's meant to (the whole
+//    point is letting the founder or an invited tester actually run this
+//    against a real league before checkout exists) — but nothing sets it
+//    except a direct DB write an admin makes, so it can never be self-
+//    granted or triggered by a bot signing up.
 export async function hasActiveAutopilot(userId: string): Promise<boolean> {
   if (process.env.NODE_ENV !== "production" && process.env.AUTOPILOT_DEV_BYPASS === "true") {
     return true;
   }
 
+  const admin = createAdminClient();
+
+  const { data: profile } = await admin.from("profiles").select("autopilot_admin_grant").eq("id", userId).maybeSingle();
+  if (profile?.autopilot_admin_grant) return true;
+
   const variantId = process.env.AUTOPILOT_PLAN_VARIANT_ID;
   if (!variantId) return false;
 
-  const admin = createAdminClient();
   const { data } = await admin
     .from("subscriptions")
     .select("id")
