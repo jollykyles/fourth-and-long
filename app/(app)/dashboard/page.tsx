@@ -595,6 +595,19 @@ function DashboardContent() {
     }
   }
 
+  // Free agents used to only load once you clicked a position pill — the
+  // whole section rendered as just a row of buttons and nothing else,
+  // which read as "closed" rather than as a real part of the dashboard.
+  // Defaulting to QB (the first entry in FREE_AGENT_POSITIONS) means
+  // there's always something real to look at the moment the page loads,
+  // same as every other section here. Re-fires on every league switch —
+  // not just the first-ever load — so it's the correct default no matter
+  // which team you're currently looking at.
+  useEffect(() => {
+    if (canExecute && activeLeagueId) selectFreeAgentPosition(FREE_AGENT_POSITIONS[0].slotId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLeagueId, canExecute]);
+
   // Owns the fetch itself (rather than FreeAgentsSection reacting to a
   // "preselected position" prop via its own effect) so both this
   // component's position-picker buttons AND the "zero players at this
@@ -767,7 +780,7 @@ function DashboardContent() {
         </div>
       </header>
 
-      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-3">
         {/* LEFT SIDEBAR — this league's rules and what Auto-Pilot/the league
             itself have been up to. Secondary/informational context, kept
             out of the main column so it doesn't push the actual roster
@@ -779,11 +792,11 @@ function DashboardContent() {
             </h1>
             {activeLeague && <p className="mt-0.5 text-sm text-chalk-dim">{activeLeague.league_name}</p>}
           </div>
-          {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
           {activeLeague?.autopilot_enabled && (
             <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
           )}
           {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
+          {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
         </aside>
 
         {/* MAIN — the actual roster and the moves you can make on it right
@@ -1152,6 +1165,18 @@ const AUTOPILOT_ACTION_LABELS: Record<string, string> = {
 // reads straight from the audit log rather than a separate "activity"
 // concept: the log IS the activity, and duplicating it into a second
 // representation would just be a second place for the two to drift apart.
+// Matches vercel.json's real cron schedule exactly ("0 12 * * *" — once a
+// day, noon UTC) — not a guess or an aspiration, the literal schedule this
+// product runs the autopilot-run route on today. Rendered in the visitor's
+// own local time via toLocaleString, so "8:00 AM" reads correctly whatever
+// timezone they're actually in.
+function nextAutopilotRunLabel(): string {
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0));
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  return next.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
 function AutopilotActivitySection({
   entries,
   error,
@@ -1159,11 +1184,26 @@ function AutopilotActivitySection({
   entries: AutopilotActivityEntry[] | null;
   error: string | null;
 }) {
+  const lastRun = entries?.[0] ?? null;
   return (
-    <section className="flex flex-col gap-2 rounded-card border border-accent/30 bg-accent-dim px-4 py-3">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-accent">
-        Auto-Pilot activity
-      </h2>
+    <section className="flex flex-col gap-3 rounded-card-lg border border-accent/30 bg-accent-dim px-4 py-3.5">
+      <div className="flex items-center gap-2">
+        <span className="relative flex h-2.5 w-2.5 shrink-0">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
+        </span>
+        <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">AUTO-PILOT ACTIVE</h2>
+      </div>
+      <div className="flex flex-col gap-1 border-b border-accent/20 pb-3 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="text-chalk-dim">Last check-in</span>
+          <span className="text-chalk">{lastRun ? formatProcessDate(lastRun.createdAt) : "Not yet"}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-chalk-dim">Next check-in</span>
+          <span className="text-chalk">{nextAutopilotRunLabel()}</span>
+        </div>
+      </div>
       {error && <p className="text-sm text-accent-x">{error}</p>}
       {!entries && !error && <p className="text-sm text-chalk-dim">Loading…</p>}
       {entries && entries.length === 0 && (
@@ -1196,6 +1236,24 @@ function AutopilotActivitySection({
   );
 }
 
+// ESPN's own topic-type enum (lib/espn/activity.ts's buildActivityFilter
+// names these exact strings in the request itself, so this is translating
+// a confirmed, already-fetched field — not guessing at the unconfirmed
+// numeric messageTypeId the way a made-up label for "type 119" would be).
+// Used only as the fallback when the specific messageTypeId isn't one of
+// the three actually confirmed (add/drop/waiver processed) — a real
+// category beats a bare number, but it's still honestly less specific
+// than those three.
+const TOPIC_TYPE_LABELS: Record<string, string> = {
+  ACTIVITY_TRANSACTIONS: "Transaction",
+  ACTIVITY_SETTINGS: "League settings change",
+  ACTIVITY_STATUS: "Status update",
+  ACTIVITY_SCHEDULE: "Schedule change",
+  MSG_BOARD: "Message board post",
+  NOTE: "Note",
+  POLL: "Poll",
+};
+
 function activityLine(entry: LeagueActivityEntry): string {
   if (entry.label === "add") return `＋ ${entry.playerName} added${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
   if (entry.label === "drop") return `− ${entry.playerName} dropped${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
@@ -1206,7 +1264,7 @@ function activityLine(entry: LeagueActivityEntry): string {
     // shown as a nonsense "Team #0".
     return `↻ ${entry.playerName} claimed off waivers${entry.toTeamName ? ` — ${entry.toTeamName}` : ""}`;
   }
-  return `League activity (type ${entry.messageTypeId})`;
+  return TOPIC_TYPE_LABELS[entry.type] ?? entry.type;
 }
 
 // League-wide — every team's adds/drops/processed waiver claims, not just
@@ -1223,7 +1281,7 @@ function LeagueActivitySection({ entries, error }: { entries: LeagueActivityEntr
       {!entries && <p className="text-sm text-chalk-dim">Loading…</p>}
       {entries && entries.length === 0 && <p className="text-sm text-chalk-dim">Nothing in the last 14 days.</p>}
       {entries && entries.length > 0 && (
-        <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-1">
+        <ul className="flex max-h-[34rem] flex-col gap-1.5 overflow-y-auto pr-1">
           {entries.map((entry, i) => (
             <li key={`${entry.topicId}-${i}`} className="flex items-center justify-between gap-2 text-sm">
               <span className={entry.label ? "text-chalk" : "text-chalk-dim"}>
