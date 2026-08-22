@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { IconSpinner } from "@/components/icons";
 
 interface RosterOption {
   rosterId: number;
@@ -67,12 +68,12 @@ export default function ConnectLeaguePage() {
   }
 
   return (
-    <main className="mx-auto flex max-w-xl flex-col gap-6 px-6 py-16">
+    <main className="animate-fade-up mx-auto flex max-w-xl flex-col gap-6 px-6 py-16">
       <div>
-        <h1 className="text-2xl font-semibold">Connect your Sleeper league</h1>
-        <p className="mt-2 text-sm text-zinc-500">
-          Find your league ID in the Sleeper app: League → Settings → the number
-          in the URL bar, or share your league and copy it from there.
+        <h1 className="font-display text-2xl font-extrabold tracking-wide text-chalk">Connect your Sleeper league</h1>
+        <p className="mt-2 text-sm text-chalk-dim">
+          Find your league ID in the Sleeper app: League → Settings → the number in the URL bar, or share your
+          league and copy it from there.
         </p>
       </div>
 
@@ -82,49 +83,46 @@ export default function ConnectLeaguePage() {
           onChange={(e) => setLeagueId(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && findLeague()}
           placeholder="e.g. 1129429434162345984"
-          className="flex-1 rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          className="flex-1 rounded-card border border-wire bg-board px-3.5 py-2.5 text-sm text-chalk placeholder:text-chalk-faint outline-none transition-colors focus:border-accent"
         />
         <button
           onClick={() => findLeague()}
           disabled={status === "loading"}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
+          className="flex items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
         >
+          {status === "loading" && <IconSpinner size={14} />}
           {status === "loading" ? "Looking…" : "Find league"}
         </button>
       </div>
 
-      {status === "error" && <p className="text-sm text-red-600">{errorMessage}</p>}
+      {status === "error" && <p className="text-sm text-accent-x">{errorMessage}</p>}
 
       {leagueName && (
-        <div className="flex flex-col gap-3">
+        <div className="animate-fade-up flex flex-col gap-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-zinc-500">
-              Which roster is yours in{" "}
-              <span className="text-zinc-900 dark:text-zinc-100">
-                {leagueName} ({season})
-              </span>
-              ?
+            <h2 className="text-sm font-medium text-chalk-dim">
+              Which roster is yours in <span className="text-chalk">{leagueName} ({season})</span>?
             </h2>
             {previousLeagueId && (
               <button
                 onClick={() => findLeague(previousLeagueId)}
                 disabled={status === "loading"}
-                className="shrink-0 text-xs text-zinc-500 underline hover:text-zinc-700 disabled:opacity-50 dark:hover:text-zinc-300"
+                className="shrink-0 text-xs text-chalk-dim underline underline-offset-2 transition-colors hover:text-chalk disabled:opacity-50"
               >
                 ← View {season ? Number(season) - 1 : "previous"} season
               </button>
             )}
           </div>
-          <ul className="flex flex-col gap-2">
+          <ul className="stagger-children flex flex-col gap-2">
             {rosters.map((roster) => (
               <li key={roster.rosterId}>
                 <button
                   onClick={() => chooseRoster(roster)}
                   disabled={status === "saving"}
-                  className="w-full rounded-md border border-zinc-200 px-4 py-3 text-left text-sm hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800 dark:hover:border-zinc-600"
+                  className="w-full rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3 text-left text-sm transition-colors hover:border-accent disabled:opacity-50"
                 >
-                  <span className="font-medium">{roster.teamName}</span>
-                  <span className="ml-2 text-zinc-500">{roster.playerCount} players</span>
+                  <span className="font-medium text-chalk">{roster.teamName}</span>
+                  <span className="ml-2 text-chalk-dim">{roster.playerCount} players</span>
                 </button>
               </li>
             ))}

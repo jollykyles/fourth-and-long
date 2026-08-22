@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { AuthShell, authButtonClass, authInputClass } from "@/components/AuthShell";
+import { IconCheckCircle, IconLock, IconSpinner } from "@/components/icons";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -43,39 +45,57 @@ export default function SignupPage() {
 
   if (status === "sent") {
     return (
-      <main className="mx-auto max-w-sm px-6 py-16 text-center">
-        <h1 className="text-xl font-semibold">Check your email</h1>
-        <p className="mt-2 text-sm text-zinc-500">
-          We sent a confirmation link to {email}. Click it to finish creating your account.
-        </p>
-      </main>
+      <AuthShell title="Check your email" subtitle="" footer={null}>
+        <div className="flex flex-col items-center gap-3 py-2 text-center">
+          <IconCheckCircle size={40} className="text-accent-good" />
+          <p className="text-sm text-chalk-dim">
+            We sent a confirmation link to <span className="text-chalk">{email}</span>. Click it to finish
+            creating your account.
+          </p>
+        </div>
+      </AuthShell>
     );
   }
 
   if (signupsEnabled === null) {
-    return <main className="mx-auto max-w-sm px-6 py-16" />;
+    return <main className="min-h-[calc(100vh-1px)]" />;
   }
 
   if (!signupsEnabled) {
     return (
-      <main className="mx-auto max-w-sm px-6 py-16 text-center">
-        <h1 className="text-xl font-semibold">Signups are closed</h1>
-        <p className="mt-2 text-sm text-zinc-500">
-          4th &amp; Long isn&apos;t open to new accounts right now. Check back soon.
-        </p>
-        <p className="mt-6 text-sm text-zinc-500">
-          Already have an account?{" "}
-          <Link href="/auth/login" className="underline">
-            Log in
-          </Link>
-        </p>
-      </main>
+      <AuthShell
+        title="Signups are closed"
+        subtitle=""
+        footer={
+          <>
+            Already have an account?{" "}
+            <Link href="/auth/login" className="font-medium text-accent underline underline-offset-2">
+              Log in
+            </Link>
+          </>
+        }
+      >
+        <div className="flex flex-col items-center gap-3 py-2 text-center">
+          <IconLock size={32} className="text-chalk-faint" />
+          <p className="text-sm text-chalk-dim">4th &amp; Long isn&apos;t open to new accounts right now. Check back soon.</p>
+        </div>
+      </AuthShell>
     );
   }
 
   return (
-    <main className="mx-auto flex max-w-sm flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">Create your account</h1>
+    <AuthShell
+      title="Create your account"
+      subtitle="Real ESPN data. Real reasoning. No guessing."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href="/auth/login" className="font-medium text-accent underline underline-offset-2">
+            Log in
+          </Link>
+        </>
+      }
+    >
       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
         <input
           type="email"
@@ -83,7 +103,7 @@ export default function SignupPage() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="Email"
-          className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          className={authInputClass()}
         />
         <input
           type="password"
@@ -92,23 +112,14 @@ export default function SignupPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Password (8+ characters)"
-          className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          className={authInputClass()}
         />
-        {status === "error" && <p className="text-sm text-red-600">{errorMessage}</p>}
-        <button
-          type="submit"
-          disabled={status === "loading"}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
-        >
+        {status === "error" && <p className="text-sm text-accent-x">{errorMessage}</p>}
+        <button type="submit" disabled={status === "loading"} className={`${authButtonClass()} flex items-center justify-center gap-2`}>
+          {status === "loading" && <IconSpinner size={14} />}
           {status === "loading" ? "Creating…" : "Create account"}
         </button>
       </form>
-      <p className="text-sm text-zinc-500">
-        Already have an account?{" "}
-        <Link href="/auth/login" className="underline">
-          Log in
-        </Link>
-      </p>
-    </main>
+    </AuthShell>
   );
 }

@@ -688,13 +688,13 @@ function DashboardContent() {
   }
 
   if (leaguesError) {
-    return <main className="mx-auto max-w-xl px-6 py-16 text-center text-red-600">{leaguesError}</main>;
+    return <main className="mx-auto max-w-xl px-6 py-16 text-center text-accent-x">{leaguesError}</main>;
   }
 
   if (leagues && leagues.length === 0) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16 text-center">
-        <p className="text-zinc-500">No league connected yet.</p>
+        <p className="text-chalk-dim">No league connected yet.</p>
         <Link href="/leagues/connect" className="mt-4 inline-block text-sm font-medium underline">
           Connect a league
         </Link>
@@ -745,7 +745,7 @@ function DashboardContent() {
             {isPastSeason ? `Your ${activeLeague?.season} roster` : "Your roster this week"}
           </h1>
           {activeLeague && (
-            <p className="text-sm text-zinc-500">
+            <p className="text-sm text-chalk-dim">
               {activeLeague.league_name} ({activeLeague.season})
             </p>
           )}
@@ -755,7 +755,7 @@ function DashboardContent() {
             <select
               value={activeLeagueId ?? ""}
               onChange={(e) => setActiveLeagueId(e.target.value)}
-              className="rounded-md border border-zinc-300 bg-transparent px-2 py-1 text-sm dark:border-zinc-700"
+              className="rounded-card border border-wire bg-transparent px-2 py-1 text-sm"
             >
               {leagues.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -765,7 +765,7 @@ function DashboardContent() {
             </select>
           )}
           {activeLeague && (
-            <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+            <span className="rounded-full bg-board-raised px-2.5 py-1 text-xs font-medium text-chalk-dim">
               {activeLeague.platform === "espn" ? "ESPN" : "Sleeper"}
             </span>
           )}
@@ -778,16 +778,16 @@ function DashboardContent() {
       )}
       {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
 
-      {rosterError && <p className="text-sm text-red-600">{rosterError}</p>}
-      {swapError && <p className="text-sm text-red-600">{swapError}</p>}
-      {!players && !rosterError && <p className="text-sm text-zinc-500">Loading…</p>}
+      {rosterError && <p className="text-sm text-accent-x">{rosterError}</p>}
+      {swapError && <p className="text-sm text-accent-x">{swapError}</p>}
+      {!players && !rosterError && <p className="text-sm text-chalk-dim">Loading…</p>}
 
       {zeroPositionGaps.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-md border-2 border-red-300 bg-red-50 px-4 py-3 dark:border-red-800 dark:bg-red-950">
+        <div className="flex flex-col gap-2 rounded-card border-2 border-accent-x/40 bg-accent-x-dim px-4 py-3">
           {zeroPositionGaps.map((slot, i) => {
             const contention = roster?.positionContention[slot.position];
             return (
-              <p key={i} className="text-sm font-medium text-red-800 dark:text-red-300">
+              <p key={i} className="text-sm font-medium text-accent-x">
                 ⚠ You have zero {slot.position}s on your roster — that empty starter slot can&apos;t be filled from
                 your bench.{" "}
                 {contention &&
@@ -933,7 +933,7 @@ function DashboardContent() {
           )}
 
           {!roster?.signalsWeek && (
-            <div className="rounded-md border border-dashed border-zinc-300 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-700">
+            <div className="rounded-card border border-dashed border-wire px-4 py-3 text-sm text-chalk-dim">
               {isPastSeason
                 ? "Close-call reasoning is only tracked for the live season, not past years."
                 : "No live signals for the current week yet — check back once the season's underway."}
@@ -960,21 +960,21 @@ function LeagueSettingsCard({
 }) {
   if (league.platform !== "espn" || !league.settings_synced_at) return null;
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+    <div className="flex flex-col gap-2 rounded-card border border-wire bg-board-raised px-3 py-2 text-xs text-chalk-dim">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-zinc-700 dark:text-zinc-300">League rules:</span>
-        <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">
+        <span className="font-medium text-chalk">League rules:</span>
+        <span className="rounded-full bg-board-raised px-2 py-0.5">
           {league.waiver_type === "faab"
             ? `FAAB waivers${league.acquisition_budget !== null ? ` · $${league.acquisition_budget} budget` : ""}`
             : "Rotating priority waivers"}
         </span>
-        {league.ir_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">IR slot</span>}
-        {league.flex_slot_enabled && <span className="rounded-full bg-zinc-200 px-2 py-0.5 dark:bg-zinc-800">FLEX slot</span>}
-        <span className="ml-auto text-zinc-400 dark:text-zinc-500">Synced {formatProcessDate(league.settings_synced_at)}</span>
+        {league.ir_slot_enabled && <span className="rounded-full bg-board-raised px-2 py-0.5">IR slot</span>}
+        {league.flex_slot_enabled && <span className="rounded-full bg-board-raised px-2 py-0.5">FLEX slot</span>}
+        <span className="ml-auto text-chalk-dim">Synced {formatProcessDate(league.settings_synced_at)}</span>
       </div>
       {league.waiver_type === "faab" && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
-          <span className="font-medium text-zinc-700 dark:text-zinc-300">Auto-Pilot FAAB bidding:</span>
+        <div className="flex flex-wrap items-center gap-2 border-t border-wire pt-2">
+          <span className="font-medium text-chalk">Auto-Pilot FAAB bidding:</span>
           <div className="flex gap-1">
             {(["conservative", "aggressive"] as const).map((option) => (
               <button
@@ -982,15 +982,15 @@ function LeagueSettingsCard({
                 onClick={() => onChangeAggressiveness(league.id, option)}
                 className={`rounded-full px-2 py-0.5 capitalize ${
                   league.faab_bid_aggressiveness === option
-                    ? "bg-indigo-600 text-white"
-                    : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                    ? "bg-accent text-board-deep"
+                    : "bg-board-raised text-chalk-dim"
                 }`}
               >
                 {option}
               </button>
             ))}
           </div>
-          <span className="w-full text-zinc-400 dark:text-zinc-500 sm:w-auto">
+          <span className="w-full text-chalk-dim sm:w-auto">
             {league.faab_bid_aggressiveness === "aggressive"
               ? "Bids more (up to ~25% of what's left) to win more contested claims — spends your budget faster."
               : "Bids less (up to ~8% of what's left) — safer on budget, but more likely to lose a contested claim."}
@@ -1027,7 +1027,7 @@ function PendingMovesSection({
 
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-dim">
         Pending moves{waiverRank !== null ? ` · Waiver priority #${waiverRank}` : ""}
       </h2>
       <ul className="flex flex-col gap-2">
@@ -1036,7 +1036,7 @@ function PendingMovesSection({
           const phase = phaseFor(involvedIds[0] ?? null);
           const editValue = bidEdits[t.id];
           return (
-            <li key={t.id} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
+            <li key={t.id} className="rounded-card border border-wire px-3 py-2 text-sm">
               {t.items.map((item, i) => (
                 <div key={i}>
                   {item.type === "ADD" ? "+ Add " : "− Drop "}
@@ -1045,12 +1045,12 @@ function PendingMovesSection({
               ))}
               {isFaabLeague && t.bidAmount !== null && (
                 <div className="mt-1 flex items-center gap-2">
-                  <span className="text-xs text-zinc-500">Bid: ${t.bidAmount}</span>
+                  <span className="text-xs text-chalk-dim">Bid: ${t.bidAmount}</span>
                   {editValue === undefined ? (
                     <button
                       onClick={() => setBidEdits((prev) => ({ ...prev, [t.id]: String(t.bidAmount) }))}
                       disabled={phase !== "idle"}
-                      className="text-xs font-medium text-indigo-600 underline disabled:opacity-50 dark:text-indigo-400"
+                      className="text-xs font-medium text-accent underline disabled:opacity-50"
                     >
                       {!entitled ? "🔒 Upgrade" : "Change bid"}
                     </button>
@@ -1061,7 +1061,7 @@ function PendingMovesSection({
                         min={0}
                         value={editValue}
                         onChange={(e) => setBidEdits((prev) => ({ ...prev, [t.id]: e.target.value }))}
-                        className="w-16 rounded border border-zinc-300 bg-transparent px-1.5 py-0.5 text-xs dark:border-zinc-700"
+                        className="w-16 rounded border border-wire bg-transparent px-1.5 py-0.5 text-xs"
                       />
                       <button
                         onClick={() => {
@@ -1074,7 +1074,7 @@ function PendingMovesSection({
                           });
                         }}
                         disabled={phase !== "idle"}
-                        className="text-xs font-medium text-indigo-600 underline disabled:opacity-50 dark:text-indigo-400"
+                        className="text-xs font-medium text-accent underline disabled:opacity-50"
                       >
                         Save
                       </button>
@@ -1086,7 +1086,7 @@ function PendingMovesSection({
                             return next;
                           })
                         }
-                        className="text-xs text-zinc-400 underline"
+                        className="text-xs text-chalk-dim underline"
                       >
                         Cancel
                       </button>
@@ -1095,11 +1095,11 @@ function PendingMovesSection({
                 </div>
               )}
               <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="text-xs text-zinc-500">Processes {formatProcessDate(t.processDate)}</span>
+                <span className="text-xs text-chalk-dim">Processes {formatProcessDate(t.processDate)}</span>
                 <button
                   onClick={() => onCancel(t.id, involvedIds)}
                   disabled={phase !== "idle"}
-                  className="shrink-0 text-xs font-medium text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                  className="shrink-0 text-xs font-medium text-accent-x underline disabled:opacity-50"
                 >
                   {!entitled ? "🔒 Upgrade" : phase === "busy" ? "Working…" : phase === "success" ? "✓ Done" : "Cancel"}
                 </button>
@@ -1136,14 +1136,14 @@ function AutopilotActivitySection({
   error: string | null;
 }) {
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-indigo-200 bg-indigo-50/50 px-4 py-3 dark:border-indigo-900 dark:bg-indigo-950/30">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+    <section className="flex flex-col gap-2 rounded-card border border-accent/30 bg-accent-dim px-4 py-3">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-accent">
         Auto-Pilot activity
       </h2>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!entries && !error && <p className="text-sm text-zinc-500">Loading…</p>}
+      {error && <p className="text-sm text-accent-x">{error}</p>}
+      {!entries && !error && <p className="text-sm text-chalk-dim">Loading…</p>}
       {entries && entries.length === 0 && (
-        <p className="text-sm text-zinc-500">
+        <p className="text-sm text-chalk-dim">
           Hasn&apos;t run for this league yet — check back after the next scheduled sweep.
         </p>
       )}
@@ -1152,17 +1152,17 @@ function AutopilotActivitySection({
           {entries.map((entry) => (
             <li key={entry.id} className="text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className={entry.resultStatus === "error" ? "text-red-600 dark:text-red-400" : "text-zinc-700 dark:text-zinc-300"}>
+                <span className={entry.resultStatus === "error" ? "text-accent-x" : "text-chalk"}>
                   {AUTOPILOT_ACTION_LABELS[entry.action] ?? entry.action}
                 </span>
-                <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{formatProcessDate(entry.createdAt)}</span>
+                <span className="shrink-0 text-xs text-chalk-dim">{formatProcessDate(entry.createdAt)}</span>
               </div>
-              {entry.reason && <p className="mt-0.5 text-xs text-zinc-500">{entry.reason}</p>}
+              {entry.reason && <p className="mt-0.5 text-xs text-chalk-dim">{entry.reason}</p>}
               {entry.resultStatus === "error" && entry.errorMessage && (
-                <p className="mt-0.5 text-xs text-red-600 dark:text-red-400">{entry.errorMessage}</p>
+                <p className="mt-0.5 text-xs text-accent-x">{entry.errorMessage}</p>
               )}
               {entry.resultStatus === "success" && entry.action === "autopilot_sweep" && !entry.reason && (
-                <p className="mt-0.5 text-xs text-zinc-500">No changes needed.</p>
+                <p className="mt-0.5 text-xs text-chalk-dim">No changes needed.</p>
               )}
             </li>
           ))}
@@ -1194,18 +1194,18 @@ function activityLine(entry: LeagueActivityEntry): string {
 function LeagueActivitySection({ entries, error }: { entries: LeagueActivityEntry[] | null; error: string | null }) {
   if (error) return null;
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">League activity</h2>
-      {!entries && <p className="text-sm text-zinc-500">Loading…</p>}
-      {entries && entries.length === 0 && <p className="text-sm text-zinc-500">Nothing in the last 14 days.</p>}
+    <section className="flex flex-col gap-2 rounded-card border border-wire bg-board-raised px-4 py-3">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-dim">League activity</h2>
+      {!entries && <p className="text-sm text-chalk-dim">Loading…</p>}
+      {entries && entries.length === 0 && <p className="text-sm text-chalk-dim">Nothing in the last 14 days.</p>}
       {entries && entries.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {entries.map((entry, i) => (
             <li key={`${entry.topicId}-${i}`} className="flex items-center justify-between gap-2 text-sm">
-              <span className={entry.label ? "text-zinc-700 dark:text-zinc-300" : "text-zinc-400 dark:text-zinc-500"}>
+              <span className={entry.label ? "text-chalk" : "text-chalk-dim"}>
                 {activityLine(entry)}
               </span>
-              <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{formatProcessDate(entry.date)}</span>
+              <span className="shrink-0 text-xs text-chalk-dim">{formatProcessDate(entry.date)}</span>
             </li>
           ))}
         </ul>
@@ -1235,24 +1235,24 @@ function EspnRecommendationSection({
   const phase = phaseFor(recommendation.items[0]?.espnPlayerId ?? null);
   const pointsDelta = recommendation.newProjectedPoints - recommendation.currentProjectedPoints;
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-sky-200 bg-sky-50/50 px-4 py-3 dark:border-sky-900 dark:bg-sky-950/30">
+    <section className="flex flex-col gap-2 rounded-card border border-accent-good/30 bg-accent-good-dim px-4 py-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-400">ESPN recommends</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-accent-good">ESPN recommends</h2>
         <button
           onClick={onExecute}
           disabled={phase !== "idle"}
-          className="shrink-0 rounded-full bg-sky-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+          className="shrink-0 rounded-full bg-accent-good px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
         >
           {locked ? "🔒 Upgrade" : phase === "busy" ? "Applying…" : phase === "success" ? "✓ Applied" : "Apply"}
         </button>
       </div>
-      <p className="text-xs text-sky-700 dark:text-sky-400">
+      <p className="text-xs text-accent-good">
         +{pointsDelta.toFixed(1)} projected pts, win probability {(recommendation.currentWinPct * 100).toFixed(0)}% →{" "}
         {(recommendation.newWinPct * 100).toFixed(0)}%
       </p>
       <ul className="flex flex-col gap-0.5">
         {recommendation.items.map((item) => (
-          <li key={item.espnPlayerId} className="text-sm text-zinc-700 dark:text-zinc-300">
+          <li key={item.espnPlayerId} className="text-sm text-chalk">
             {item.name}: {lineupSlotLabel(item.fromLineupSlotId)} → {lineupSlotLabel(item.toLineupSlotId)}
           </li>
         ))}
@@ -1283,9 +1283,9 @@ function IRSuggestionsSection({
 }) {
   if (error || (suggestions && suggestions.length === 0)) return null;
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-amber-200 bg-amber-50/50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/30">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">IR suggestions</h2>
-      {!suggestions && <p className="text-sm text-zinc-500">Checking for injured bench players…</p>}
+    <section className="flex flex-col gap-2 rounded-card border border-accent/30 bg-accent-dim px-4 py-3 /30">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-accent">IR suggestions</h2>
+      {!suggestions && <p className="text-sm text-chalk-dim">Checking for injured bench players…</p>}
       {suggestions && suggestions.length > 0 && (
         <ul className="flex flex-col gap-2">
           {suggestions.map((s) => {
@@ -1293,15 +1293,15 @@ function IRSuggestionsSection({
             return (
               <li key={s.benchEspnPlayerId} className="flex items-center justify-between gap-2 text-sm">
                 <div className="min-w-0">
-                  <p className="text-zinc-700 dark:text-zinc-300">
+                  <p className="text-chalk">
                     Move <span className="font-medium">{s.benchName}</span> to IR
                   </p>
-                  <p className="text-xs text-zinc-500">{s.reason}</p>
+                  <p className="text-xs text-chalk-dim">{s.reason}</p>
                 </div>
                 <button
                   onClick={() => onMove(s)}
                   disabled={phase !== "idle"}
-                  className="shrink-0 rounded-full bg-amber-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  className="shrink-0 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
                 >
                   {locked ? "🔒 Upgrade" : phase === "busy" ? "Moving…" : phase === "success" ? "✓ Moved" : "Move to IR"}
                 </button>
@@ -1335,11 +1335,11 @@ function WaiverSuggestionsSection({
   const [bidAmounts, setBidAmounts] = useState<Record<number, string>>({});
   if (error || (suggestions && suggestions.length === 0)) return null;
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+    <section className="flex flex-col gap-2 rounded-card border border-accent-good/30 bg-accent-good-dim px-4 py-3">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-accent-good">
         Waiver suggestions
       </h2>
-      {!suggestions && <p className="text-sm text-zinc-500">Checking the waiver wire…</p>}
+      {!suggestions && <p className="text-sm text-chalk-dim">Checking the waiver wire…</p>}
       {suggestions && suggestions.length > 0 && (
         <ul className="flex flex-col gap-2">
           {suggestions.map((s) => {
@@ -1348,11 +1348,11 @@ function WaiverSuggestionsSection({
             return (
               <li key={s.addEspnPlayerId} className="flex items-center justify-between gap-2 text-sm">
                 <div className="min-w-0">
-                  <p className="text-zinc-700 dark:text-zinc-300">
+                  <p className="text-chalk">
                     ＋ Add <span className="font-medium">{s.addName}</span>, drop{" "}
                     <span className="font-medium">{s.dropName}</span>
                   </p>
-                  <p className="text-xs text-zinc-500">{s.reason}</p>
+                  <p className="text-xs text-chalk-dim">{s.reason}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {isFaabLeague && (
@@ -1362,13 +1362,13 @@ function WaiverSuggestionsSection({
                       placeholder="$"
                       value={bidValue}
                       onChange={(e) => setBidAmounts((prev) => ({ ...prev, [s.addEspnPlayerId]: e.target.value }))}
-                      className="w-12 rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs dark:border-zinc-700"
+                      className="w-12 rounded border border-wire bg-transparent px-1.5 py-1 text-xs"
                     />
                   )}
                   <button
                     onClick={() => onAdd(s, isFaabLeague ? Number(bidValue) || undefined : undefined)}
                     disabled={phase !== "idle"}
-                    className="rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                    className="rounded-full bg-accent-good px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
                   >
                     {locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
                   </button>
@@ -1412,8 +1412,8 @@ function RosterSection({
   if (players.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{title}</h2>
-      <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-dim">{title}</h2>
+      <ul className="flex flex-col divide-y divide-wire">
         {players.map((p) => (
           <PlayerRow
             key={p.playerId}
@@ -1472,7 +1472,7 @@ function BenchPickerToggle({
 
   return (
     <div className="mt-1">
-      <button onClick={() => setOpen((o) => !o)} className="text-xs text-zinc-500 underline">
+      <button onClick={() => setOpen((o) => !o)} className="text-xs text-chalk-dim underline">
         {open ? "Cancel" : `${label} (${candidates.length} available)`}
       </button>
       {open && (
@@ -1492,7 +1492,7 @@ function BenchPickerToggle({
                     setOpen(false);
                   }}
                   disabled={phase !== "idle"}
-                  className="w-full rounded-md border border-zinc-200 px-2 py-1 text-left text-xs hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-800"
+                  className="w-full rounded-card border border-wire px-2 py-1 text-left text-xs hover:border-wire-strong disabled:opacity-50"
                 >
                   {locked ? "🔒 " : phase === "busy" ? "…" : phase === "success" ? "✓ " : ""}
                   {player.name}
@@ -1529,15 +1529,15 @@ function EmptySlotsSection({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Empty starter slots</h2>
-      <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-dim">Empty starter slots</h2>
+      <ul className="flex flex-col divide-y divide-wire">
         {slots.map((slot, i) => {
           const suggestion = findSuggestion(slot.position, null, lookup, bench);
           const phase = suggestion ? phaseFor(suggestion.benchPlayer.espnPlayerId) : "idle";
           return (
             <li key={`${slot.lineupSlotId}-${i}`} className="flex flex-col py-2 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="italic text-zinc-500">
+                <span className="italic text-chalk-dim">
                   Empty <span className="not-italic">· {slot.position}</span>
                 </span>
               </div>
@@ -1579,14 +1579,14 @@ function SuggestionRow({
   onExecute: () => void;
 }) {
   return (
-    <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-zinc-200 pt-2 dark:border-zinc-800">
-      <p className="text-xs text-indigo-600 dark:text-indigo-400">
+    <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-wire pt-2">
+      <p className="text-xs text-accent">
         ▲ On your bench: {suggestion.name} (#{suggestion.rank})
       </p>
       <button
         onClick={onExecute}
         disabled={phase !== "idle"}
-        className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+        className="shrink-0 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
       >
         {locked ? "🔒 Upgrade" : phase === "busy" ? `${verb === "Swap" ? "Swapping" : "Adding"}…` : phase === "success" ? "✓ Done" : verb}
       </button>
@@ -1652,16 +1652,16 @@ function FreeAgentsSection({
 
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Free agents</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-dim">Free agents</h2>
       <div className="flex flex-wrap gap-1">
         {FREE_AGENT_POSITIONS.map((p) => (
           <button
             key={p.slotId}
             onClick={() => onSelectPosition(p.slotId)}
-            className={`rounded-md px-2 py-1 text-xs font-medium ${
+            className={`rounded-card px-2 py-1 text-xs font-medium ${
               positionSlotId === p.slotId
-                ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                ? "bg-accent text-board-deep"
+                : "bg-board-raised text-chalk-dim"
             }`}
           >
             {p.label}
@@ -1670,7 +1670,7 @@ function FreeAgentsSection({
       </div>
 
       {contention && (
-        <p className={`text-xs ${contention.teamsWithGap > 0 ? "text-amber-700 dark:text-amber-400" : "text-zinc-500"}`}>
+        <p className={`text-xs ${contention.teamsWithGap > 0 ? "text-accent" : "text-chalk-dim"}`}>
           {contention.teamsWithGap === 0
             ? `📊 No other team is short at ${selectedLabel} — you're likely uncontested here.`
             : `📊 ${contention.teamsWithGap} other team${contention.teamsWithGap === 1 ? " is" : "s are"} also short at ${selectedLabel}${
@@ -1680,12 +1680,12 @@ function FreeAgentsSection({
               }`}
         </p>
       )}
-      {loadError && <p className="text-sm text-red-600">{loadError}</p>}
-      {positionSlotId !== null && !loadError && players === null && <p className="text-sm text-zinc-500">Loading…</p>}
+      {loadError && <p className="text-sm text-accent-x">{loadError}</p>}
+      {positionSlotId !== null && !loadError && players === null && <p className="text-sm text-chalk-dim">Loading…</p>}
 
       {players && (
         <ul className="flex flex-col gap-2">
-          {players.length === 0 && <p className="text-sm text-zinc-500">Nobody available at this position.</p>}
+          {players.length === 0 && <p className="text-sm text-chalk-dim">Nobody available at this position.</p>}
           {players.slice(0, 15).map((p) => {
             const phase = phaseFor(p.espnPlayerId);
             const isPending = pendingAddIds.has(p.espnPlayerId);
@@ -1693,14 +1693,14 @@ function FreeAgentsSection({
             const bidValue = bidAmounts[p.espnPlayerId] ?? "";
             const bidAmount = isFaabLeague ? Number(bidValue) || undefined : undefined;
             return (
-              <li key={p.espnPlayerId} className="rounded-md border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
+              <li key={p.espnPlayerId} className="rounded-card border border-wire px-3 py-2 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-zinc-500">
+                    <div className="text-xs text-chalk-dim">
                       {p.position} {p.team ? `· ${p.team}` : ""} · {p.percentOwned.toFixed(0)}% owned
                       {p.injuryStatus && (
-                        <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                        <span className="ml-1 rounded-full bg-accent-dim px-1.5 py-0.5 text-[10px] font-medium text-accent">
                           {p.injuryStatus}
                         </span>
                       )}
@@ -1714,19 +1714,19 @@ function FreeAgentsSection({
                         placeholder="$"
                         value={bidValue}
                         onChange={(e) => setBidAmounts((prev) => ({ ...prev, [p.espnPlayerId]: e.target.value }))}
-                        className="w-12 rounded border border-zinc-300 bg-transparent px-1.5 py-1 text-xs dark:border-zinc-700"
+                        className="w-12 rounded border border-wire bg-transparent px-1.5 py-1 text-xs"
                       />
                     )}
                     <button
                       onClick={() => onAdd(p, null, bidAmount)}
                       disabled={phase !== "idle" || isPending}
-                      className="rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                      className="rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
                     >
                       {isPending ? "⏳ Pending" : locked ? "🔒 Upgrade" : phase === "busy" ? "Adding…" : phase === "success" ? "✓ Added" : "Add"}
                     </button>
                   </div>
                 </div>
-                {caution && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">⚠ {caution}</p>}
+                {caution && <p className="mt-1 text-xs text-accent">⚠ {caution}</p>}
                 {!isPending && (
                   <BenchPickerToggle
                     label="Drop someone to make room"
@@ -1820,7 +1820,7 @@ function PlayerRow({
       <div className="flex items-center justify-between gap-2">
         <span>
           <span className="font-medium">{player.name}</span>
-          <span className="ml-2 text-zinc-500">
+          <span className="ml-2 text-chalk-dim">
             {player.position} {player.team ? `· ${player.team}` : ""}
             {player.matchup?.opponentAbbr && (
               <>
@@ -1835,19 +1835,19 @@ function PlayerRow({
         </span>
         <div className="flex shrink-0 items-center gap-2">
           {player.onBye && (
-            <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            <span className="rounded-full bg-board-raised px-2 py-0.5 text-xs font-medium text-chalk">
               BYE
             </span>
           )}
           {player.injuryStatus && (
-            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+            <span className="rounded-full bg-accent-dim px-2 py-0.5 text-xs font-medium text-accent">
               {player.injuryStatus}
             </span>
           )}
           {player.isCloseCall && (
             <button
               onClick={toggleExpand}
-              className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950 dark:text-indigo-300"
+              className="rounded-full bg-accent-dim px-2 py-0.5 text-xs font-medium text-accent transition-colors hover:bg-accent/25"
             >
               Close call {expanded ? "▲" : "▼"}
             </button>
@@ -1855,7 +1855,7 @@ function PlayerRow({
           {player.espnPlayerId !== null && (
             <button
               onClick={toggleNews}
-              className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
+              className="rounded-full bg-board-raised px-2 py-0.5 text-xs font-medium text-chalk hover:bg-board-raised"
             >
               News {newsExpanded ? "▲" : "▼"}
             </button>
@@ -1863,11 +1863,11 @@ function PlayerRow({
         </div>
       </div>
       {expanded && (
-        <div className="mt-2 rounded-md bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+        <div className="mt-2 rounded-card bg-board-raised p-3 text-xs text-chalk">
           {loading && "Thinking…"}
           {!loading && recommendation && (
             <>
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-accent">
                 {recommendation.verdict.replace("-", " ")}
               </p>
               <p className="whitespace-pre-line">{recommendation.reasoning_markdown}</p>
@@ -1877,7 +1877,7 @@ function PlayerRow({
         </div>
       )}
       {newsExpanded && (
-        <div className="mt-2 flex flex-col gap-2 rounded-md bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+        <div className="mt-2 flex flex-col gap-2 rounded-card bg-board-raised p-3 text-xs text-chalk">
           {newsLoading && "Loading…"}
           {!newsLoading && news && news.length === 0 && "No recent news for this player."}
           {!newsLoading && news === null && "Couldn't load news."}
@@ -1886,7 +1886,7 @@ function PlayerRow({
             news.slice(0, 5).map((item, i) => (
               <div key={i}>
                 <p>{item.headline}</p>
-                <p className="mt-0.5 text-[10px] text-zinc-400">{formatProcessDate(item.published)}</p>
+                <p className="mt-0.5 text-[10px] text-chalk-dim">{formatProcessDate(item.published)}</p>
               </div>
             ))}
         </div>
@@ -1915,7 +1915,7 @@ function PlayerRow({
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<main className="px-6 py-16 text-center text-zinc-500">Loading…</main>}>
+    <Suspense fallback={<main className="px-6 py-16 text-center text-chalk-dim">Loading…</main>}>
       <DashboardContent />
     </Suspense>
   );
