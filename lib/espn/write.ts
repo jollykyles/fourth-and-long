@@ -188,9 +188,12 @@ export async function postEspnLineupTransaction(
 // instead of pending — that was never actually confirmed, and a real
 // captured request proved it wrong (ESPN rejected it: "Joe Burrow is not
 // on waivers"). See postEspnFreeAgentTransaction below for that case.
-// bidAmount stays null — this project's only confirmed case is a non-FAAB
-// (rotating priority) league; a FAAB league would need a real bid amount
-// here, not modeled.
+// bidAmount: confirmed real for a genuine FAAB league via a real captured
+// bid ({..., "bidAmount": 5}, response came back status:"PENDING" with the
+// same bidAmount echoed back) — same envelope as the rotating-priority
+// case, just a populated number instead of null. Caller passes null for a
+// rotating-priority league (unchanged, still the only case ever confirmed
+// to accept a null bidAmount) and a real dollar amount for FAAB.
 export async function postEspnWaiverTransaction(
   leagueId: string,
   seasonYear: number,
@@ -198,6 +201,7 @@ export async function postEspnWaiverTransaction(
   scoringPeriodId: number,
   addEspnPlayerId: number,
   dropEspnPlayerId: number | null,
+  bidAmount: number | null,
   auth: EspnAuth
 ): Promise<EspnTransactionResult> {
   const items: EspnTransactionItem[] = [{ playerId: addEspnPlayerId, type: "ADD", toTeamId: teamId }];
@@ -215,10 +219,53 @@ export async function postEspnWaiverTransaction(
       scoringPeriodId,
       executionType: "EXECUTE",
       items,
-      bidAmount: null,
+      bidAmount,
     },
     auth
   );
+}
+
+// Raises (or lowers) the bid on a still-pending FAAB claim without
+// cancelling and re-submitting it — confirmed against a real captured
+// request: POST to a DIFFERENT path than the transactions endpoint above
+// (teams/{teamId}/pendingTransactions/{id}), body is just {"bidAmount": N},
+// and the response is the same full transaction object with status still
+// "PENDING" and the new bidAmount echoed back.
+export async function postEspnUpdateBidTransaction(
+  leagueId: string,
+  seasonYear: number,
+  teamId: number,
+  pendingTransactionId: string,
+  bidAmount: number,
+  auth: EspnAuth
+): Promise<EspnTransactionResult> {
+  const platformVersion = getPlatformVersion();
+  const url = `${WRITE_BASE_URL}/seasons/${seasonYear}/segments/0/leagues/${leagueId}/teams/${teamId}/pendingTransactions/${pendingTransactionId}?platformVersion=${platformVersion}`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      "x-fantasy-platform": "espn-fantasy-web",
+      "x-fantasy-source": "kona",
+      origin: "https://fantasy.espn.com",
+      referer: "https://fantasy.espn.com/",
+      "sec-fetch-site": "same-site",
+      "sec-fetch-mode": "cors",
+      "sec-fetch-dest": "empty",
+      ...BROWSER_FINGERPRINT_HEADERS,
+      Cookie: buildEspnCookieHeader(auth),
+    },
+    body: JSON.stringify({ bidAmount }),
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new Error(extractEspnErrorMessage(data) ?? `ESPN rejected this bid update (status ${res.status}).`);
+  }
+  return data as EspnTransactionResult;
 }
 
 // FREEAGENT-type, ADD (+ optional DROP) — for a player ESPN's own

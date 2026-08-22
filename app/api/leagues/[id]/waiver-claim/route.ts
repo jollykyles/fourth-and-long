@@ -28,6 +28,11 @@ interface WaiverClaimRequest {
   // position to re-fetch the free-agent pool, which it isn't given today.
   addStatus: string;
   dropEspnPlayerId?: number | null;
+  // Only meaningful (and required by ESPN to be a real number rather than
+  // null) for a FAAB league's WAIVER-type claim — confirmed via a real
+  // captured bid. Omitted/null for a rotating-priority league, matching
+  // postEspnWaiverTransaction's own confirmed null case.
+  bidAmount?: number | null;
 }
 
 function isWaiverClaimRequest(body: unknown): body is WaiverClaimRequest {
@@ -35,7 +40,8 @@ function isWaiverClaimRequest(body: unknown): body is WaiverClaimRequest {
   const b = body as Record<string, unknown>;
   if (typeof b.addEspnPlayerId !== "number") return false;
   if (typeof b.addStatus !== "string") return false;
-  return b.dropEspnPlayerId === undefined || b.dropEspnPlayerId === null || typeof b.dropEspnPlayerId === "number";
+  if (b.dropEspnPlayerId !== undefined && b.dropEspnPlayerId !== null && typeof b.dropEspnPlayerId !== "number") return false;
+  return b.bidAmount === undefined || b.bidAmount === null || typeof b.bidAmount === "number";
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -88,18 +94,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     const action = dropEspnPlayerId !== null ? "waiver_add_drop" : "waiver_add";
-    const items = { addEspnPlayerId: body.addEspnPlayerId, addStatus: body.addStatus, dropEspnPlayerId };
+    const bidAmount = body.bidAmount ?? null;
+    const items = { addEspnPlayerId: body.addEspnPlayerId, addStatus: body.addStatus, dropEspnPlayerId, bidAmount };
     try {
-      const sendClaim = body.addStatus === "FREEAGENT" ? postEspnFreeAgentTransaction : postEspnWaiverTransaction;
-      const result = await sendClaim(
-        league.espn_league_id,
-        seasonYear,
-        league.espn_team_id,
-        fresh.scoringPeriodId,
-        body.addEspnPlayerId,
-        dropEspnPlayerId,
-        auth
-      );
+      const result =
+        body.addStatus === "FREEAGENT"
+          ? await postEspnFreeAgentTransaction(
+              league.espn_league_id,
+              seasonYear,
+              league.espn_team_id,
+              fresh.scoringPeriodId,
+              body.addEspnPlayerId,
+              dropEspnPlayerId,
+              auth
+            )
+          : await postEspnWaiverTransaction(
+              league.espn_league_id,
+              seasonYear,
+              league.espn_team_id,
+              fresh.scoringPeriodId,
+              body.addEspnPlayerId,
+              dropEspnPlayerId,
+              bidAmount,
+              auth
+            );
       await logEspnAction({
         userId: authed.userId,
         actor: "user",

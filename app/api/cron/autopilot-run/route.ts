@@ -266,16 +266,29 @@ export async function GET(req: Request) {
           // restricted by waivers (status "WAIVERS") need two different
           // transaction types — see lib/espn/write.ts's
           // postEspnFreeAgentTransaction vs postEspnWaiverTransaction.
-          const sendClaim = decision.addStatus === "FREEAGENT" ? postEspnFreeAgentTransaction : postEspnWaiverTransaction;
-          const result = await sendClaim(
-            league.espn_league_id,
-            Number(league.season),
-            league.espn_team_id,
-            detailed.scoringPeriodId,
-            decision.addEspnPlayerId,
-            decision.dropEspnPlayerId,
-            auth
-          );
+          const result =
+            decision.addStatus === "FREEAGENT"
+              ? await postEspnFreeAgentTransaction(
+                  league.espn_league_id,
+                  Number(league.season),
+                  league.espn_team_id,
+                  detailed.scoringPeriodId,
+                  decision.addEspnPlayerId,
+                  decision.dropEspnPlayerId,
+                  auth
+                )
+              : // isFaab already `continue`s above before reaching here, so this
+                // is always the confirmed rotating-priority (bidAmount: null) case.
+                await postEspnWaiverTransaction(
+                  league.espn_league_id,
+                  Number(league.season),
+                  league.espn_team_id,
+                  detailed.scoringPeriodId,
+                  decision.addEspnPlayerId,
+                  decision.dropEspnPlayerId,
+                  null,
+                  auth
+                );
           // Unlike a ROSTER swap, a WAIVER claim going pending is the
           // normal, expected outcome (a genuine queued claim processed on
           // the league's scheduled day) — not an error condition. A
