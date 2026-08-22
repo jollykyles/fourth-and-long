@@ -107,11 +107,9 @@ function isAuthorizedCronRequest(req: Request): boolean {
 // when the remaining budget is actually known (falls back to an advisory
 // log entry otherwise — see the FAAB branch below).
 //
-// hasActiveAutopilot fails closed in production today regardless of what
-// runs here — AUTOPILOT_PLAN_VARIANT_ID is unset until real billing exists
-// (see that file's own comment), so every league in this sweep is currently
-// skipped as unentitled in production. Only AUTOPILOT_DEV_BYPASS=true in
-// local dev makes a league actually reach the ESPN fetch below.
+// hasActiveAutopilot now checks real Stripe-backed subscriptions rows
+// (see that file's own comment) — a league only reaches the ESPN fetch
+// below once its owner has actually paid (or has an admin grant).
 export async function GET(req: Request) {
   if (!isAuthorizedCronRequest(req)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
