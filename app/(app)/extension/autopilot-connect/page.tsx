@@ -2,6 +2,7 @@
 
 import { Suspense, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { IconAlertTriangle, IconCheck, IconCheckCircle, IconSpinner } from "@/components/icons";
 
 const EXTENSION_ID = process.env.NEXT_PUBLIC_EXTENSION_ID;
 
@@ -28,11 +29,18 @@ type Status = "ready" | "connecting" | "success" | "no-extension" | "missing-con
 // for gating that once it's built, not this connection step.
 export default function AutopilotConnectPage() {
   return (
-    <Suspense fallback={<Centered>Loading…</Centered>}>
+    <Suspense fallback={<Centered><IconSpinner size={24} className="text-accent" /></Centered>}>
       <AutopilotConnectInner />
     </Suspense>
   );
 }
+
+const DISCLOSURE_ITEMS = [
+  "Stored encrypted; only decrypted server-side at the moment it's actually used.",
+  "Used only to manage this ESPN team — nothing else.",
+  "You can disconnect it at any time, which deletes it.",
+  "Connecting doesn't start anything automatic by itself — that's Auto-Pilot, a separate paid upgrade you can turn on later.",
+];
 
 function AutopilotConnectInner() {
   const searchParams = useSearchParams();
@@ -84,42 +92,50 @@ function AutopilotConnectInner() {
 
   if (status === "ready" || status === "connecting" || status === "missing-context") {
     return (
-      <main className="mx-auto flex max-w-lg flex-col gap-6 px-6 py-16">
+      <main className="animate-fade-up mx-auto flex max-w-lg flex-col gap-6 px-6 py-16">
         <div>
-          <h1 className="text-2xl font-semibold">Connect ESPN</h1>
-          <p className="mt-2 text-sm text-zinc-500">
-            {leagueName ? <>For <span className="font-medium text-zinc-900 dark:text-zinc-100">{leagueName}</span>. </> : null}
+          <h1 className="font-display text-2xl font-extrabold tracking-wide text-chalk">Connect ESPN</h1>
+          <p className="mt-2 text-sm text-chalk-dim">
+            {leagueName ? (
+              <>
+                For <span className="font-medium text-chalk">{leagueName}</span>.{" "}
+              </>
+            ) : null}
             Free — this just links the team, it doesn&apos;t charge you anything.
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-md border border-zinc-200 p-4 text-sm dark:border-zinc-800">
-          <p className="font-medium text-zinc-900 dark:text-zinc-100">What this does</p>
-          <p className="text-zinc-600 dark:text-zinc-400">
-            4th &amp; Long will read your ESPN login session directly from this browser — nothing to copy or
-            paste — and store it, encrypted, so it&apos;s able to sign in as you and manage this team&apos;s roster:
-            setting your weekly lineup and making waiver moves.
+        <div className="flex flex-col gap-3 rounded-card-lg border border-wire bg-board-raised/50 p-5 text-sm">
+          <p className="font-medium text-chalk">What this does</p>
+          <p className="text-chalk-dim">
+            4th &amp; Long will read your ESPN login session directly from this browser — nothing to copy or paste —
+            and store it, encrypted, so it&apos;s able to sign in as you and manage this team&apos;s roster: setting
+            your weekly lineup and making waiver moves.
           </p>
-          <ul className="list-disc space-y-1 pl-5 text-zinc-600 dark:text-zinc-400">
-            <li>Stored encrypted; only decrypted server-side at the moment it&apos;s actually used.</li>
-            <li>Used only to manage this ESPN team — nothing else.</li>
-            <li>You can disconnect it at any time, which deletes it.</li>
-            <li>Connecting doesn&apos;t start anything automatic by itself — that&apos;s Auto-Pilot, a separate paid upgrade you can turn on later.</li>
+          <ul className="flex flex-col gap-1.5">
+            {DISCLOSURE_ITEMS.map((item) => (
+              <li key={item} className="flex items-start gap-2 text-chalk-dim">
+                <IconCheck size={13} className="mt-0.5 shrink-0 text-accent-good" />
+                {item}
+              </li>
+            ))}
           </ul>
         </div>
 
         {status === "missing-context" && (
-          <p className="text-sm text-red-600">
-            Missing this league&apos;s info — open this page from the 4th &amp; Long panel on your ESPN roster
-            page instead of directly.
+          <p className="flex items-center gap-2 text-sm text-accent-x">
+            <IconAlertTriangle size={15} />
+            Missing this league&apos;s info — open this page from the 4th &amp; Long panel on your ESPN roster page
+            instead of directly.
           </p>
         )}
 
         <button
           onClick={handleEnable}
           disabled={status === "connecting"}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
+          className="flex items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
         >
+          {status === "connecting" && <IconSpinner size={14} />}
           {status === "connecting" ? "Connecting…" : `I understand — connect${leagueName ? ` ${leagueName}` : ""}`}
         </button>
       </main>
@@ -129,8 +145,9 @@ function AutopilotConnectInner() {
   if (status === "success") {
     return (
       <Centered>
-        <h1 className="text-xl font-semibold">Connected</h1>
-        <p className="mt-2 text-sm text-zinc-500">
+        <IconCheckCircle size={36} className="text-accent-good" />
+        <h1 className="mt-3 font-display text-xl font-extrabold tracking-wide text-chalk">Connected</h1>
+        <p className="mt-2 text-sm text-chalk-dim">
           You can close this tab. Auto-Pilot itself (automatic management) is a separate upgrade — nothing acts on
           this yet until you turn that on.
         </p>
@@ -141,20 +158,22 @@ function AutopilotConnectInner() {
   if (status === "no-extension") {
     return (
       <Centered>
-        <h1 className="text-xl font-semibold">Extension not found</h1>
-        <p className="mt-2 text-sm text-zinc-500">Install the 4th &amp; Long extension first, then reopen this page.</p>
+        <IconAlertTriangle size={32} className="text-accent" />
+        <h1 className="mt-3 font-display text-xl font-extrabold tracking-wide text-chalk">Extension not found</h1>
+        <p className="mt-2 text-sm text-chalk-dim">Install the 4th &amp; Long extension first, then reopen this page.</p>
       </Centered>
     );
   }
 
   return (
     <Centered>
-      <h1 className="text-xl font-semibold">Couldn&apos;t connect</h1>
-      <p className="mt-2 text-sm text-red-600">{errorMessage}</p>
+      <IconAlertTriangle size={32} className="text-accent-x" />
+      <h1 className="mt-3 font-display text-xl font-extrabold tracking-wide text-chalk">Couldn&apos;t connect</h1>
+      <p className="mt-2 text-sm text-accent-x">{errorMessage}</p>
     </Centered>
   );
 }
 
 function Centered({ children }: { children: ReactNode }) {
-  return <main className="mx-auto max-w-sm px-6 py-16 text-center">{children}</main>;
+  return <main className="animate-fade-up mx-auto flex max-w-sm flex-col items-center px-6 py-16 text-center">{children}</main>;
 }
