@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { BrandMark } from "@/components/AuthShell";
 
 const CURRENT_SEASON = String(new Date().getFullYear());
 
@@ -738,24 +739,18 @@ function DashboardContent() {
   const zeroPositionGaps = canExecute ? emptyStarterSlots.filter((slot) => bench.every((p) => p.position !== slot.position)) : [];
 
   return (
-    <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">
-            {isPastSeason ? `Your ${activeLeague?.season} roster` : "Your roster this week"}
-          </h1>
-          {activeLeague && (
-            <p className="text-sm text-chalk-dim">
-              {activeLeague.league_name} ({activeLeague.season})
-            </p>
-          )}
-        </div>
+    <div className="flex min-h-[calc(100vh-1px)] flex-col">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-wire bg-board-deep/90 px-6 py-3 backdrop-blur">
+        <Link href="/dashboard" className="flex items-center gap-2">
+          <BrandMark size={22} />
+          <span className="font-display text-sm font-extrabold tracking-wide text-chalk">4TH &amp; LONG</span>
+        </Link>
         <div className="flex items-center gap-2">
           {leagues && leagues.length > 1 && (
             <select
               value={activeLeagueId ?? ""}
-              onChange={(e) => setActiveLeagueId(e.target.value)}
-              className="rounded-card border border-wire bg-transparent px-2 py-1 text-sm"
+              onChange={(e) => router.replace(`/dashboard?leagueId=${e.target.value}`, { scroll: false })}
+              className="rounded-card border border-wire bg-board-raised px-2 py-1.5 text-sm text-chalk"
             >
               {leagues.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -765,123 +760,158 @@ function DashboardContent() {
             </select>
           )}
           {activeLeague && (
-            <span className="rounded-full bg-board-raised px-2.5 py-1 text-xs font-medium text-chalk-dim">
+            <span className="rounded-full bg-board-raised px-2.5 py-1.5 text-xs font-medium text-chalk-dim">
               {activeLeague.platform === "espn" ? "ESPN" : "Sleeper"}
             </span>
           )}
         </div>
-      </div>
+      </header>
 
-      {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
-      {activeLeague?.autopilot_enabled && (
-        <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
-      )}
-      {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
+      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
+        {/* LEFT SIDEBAR — this league's rules and what Auto-Pilot/the league
+            itself have been up to. Secondary/informational context, kept
+            out of the main column so it doesn't push the actual roster
+            further down the page. */}
+        <aside className="flex flex-col gap-6 lg:sticky lg:top-[73px] lg:order-1 lg:max-h-[calc(100vh-89px)] lg:self-start lg:overflow-y-auto lg:pb-4">
+          <div>
+            <h1 className="font-display text-xl font-extrabold tracking-wide text-chalk">
+              {isPastSeason ? `Your ${activeLeague?.season} roster` : "Your roster this week"}
+            </h1>
+            {activeLeague && <p className="mt-0.5 text-sm text-chalk-dim">{activeLeague.league_name}</p>}
+          </div>
+          {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
+          {activeLeague?.autopilot_enabled && (
+            <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
+          )}
+          {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
+        </aside>
 
-      {rosterError && <p className="text-sm text-accent-x">{rosterError}</p>}
-      {swapError && <p className="text-sm text-accent-x">{swapError}</p>}
-      {!players && !rosterError && <p className="text-sm text-chalk-dim">Loading…</p>}
+        {/* MAIN — the actual roster and the moves you can make on it right
+            now. Everything here is either your team as it stands or a
+            direct action on it (swap/fill/cancel/bid), never read-only
+            commentary — that lives in the sidebars instead. */}
+        <main className="flex flex-col gap-6 lg:order-2">
+          {rosterError && <p className="text-sm text-accent-x">{rosterError}</p>}
+          {swapError && <p className="text-sm text-accent-x">{swapError}</p>}
+          {!players && !rosterError && <p className="text-sm text-chalk-dim">Loading…</p>}
 
-      {zeroPositionGaps.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-card border-2 border-accent-x/40 bg-accent-x-dim px-4 py-3">
-          {zeroPositionGaps.map((slot, i) => {
-            const contention = roster?.positionContention[slot.position];
-            return (
-              <p key={i} className="text-sm font-medium text-accent-x">
-                ⚠ You have zero {slot.position}s on your roster — that empty starter slot can&apos;t be filled from
-                your bench.{" "}
-                {contention &&
-                  (contention.teamsWithGap === 0
-                    ? "No other team is short here either — likely an easy, uncontested pickup. "
-                    : `${contention.teamsWithGap} other team${contention.teamsWithGap === 1 ? " is" : "s are"} also short at ${slot.position}. `)}
-                <button onClick={() => jumpToFreeAgents(slot.position)} className="underline">
-                  Browse free agents →
-                </button>
-              </p>
-            );
-          })}
-        </div>
-      )}
+          {zeroPositionGaps.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-card border-2 border-accent-x/40 bg-accent-x-dim px-4 py-3">
+              {zeroPositionGaps.map((slot, i) => {
+                const contention = roster?.positionContention[slot.position];
+                return (
+                  <p key={i} className="text-sm font-medium text-accent-x">
+                    ⚠ You have zero {slot.position}s on your roster — that empty starter slot can&apos;t be filled
+                    from your bench.{" "}
+                    {contention &&
+                      (contention.teamsWithGap === 0
+                        ? "No other team is short here either — likely an easy, uncontested pickup. "
+                        : `${contention.teamsWithGap} other team${contention.teamsWithGap === 1 ? " is" : "s are"} also short at ${slot.position}. `)}
+                    <button onClick={() => jumpToFreeAgents(slot.position)} className="underline">
+                      Browse free agents →
+                    </button>
+                  </p>
+                );
+              })}
+            </div>
+          )}
 
-      {players && (
-        <>
-          <RosterSection
-            title="Starters"
-            players={starters}
-            season={roster?.signalsSeason ?? null}
-            seasonType={roster?.signalsSeasonType ?? null}
-            week={roster?.signalsWeek ?? null}
-            bench={canExecute ? bench : undefined}
-            lookup={canExecute ? lookup : undefined}
-            phaseFor={canExecute ? phaseFor : undefined}
-            locked={!entitled}
-            onSwap={
-              canExecute
-                ? (starter, benchPlayer) =>
+          {players && (
+            <>
+              <RosterSection
+                title="Starters"
+                players={starters}
+                season={roster?.signalsSeason ?? null}
+                seasonType={roster?.signalsSeasonType ?? null}
+                week={roster?.signalsWeek ?? null}
+                bench={canExecute ? bench : undefined}
+                lookup={canExecute ? lookup : undefined}
+                phaseFor={canExecute ? phaseFor : undefined}
+                locked={!entitled}
+                onSwap={
+                  canExecute
+                    ? (starter, benchPlayer) =>
+                        executeLineupMove(
+                          { kind: "swap", starterEspnPlayerId: starter.espnPlayerId!, benchEspnPlayerId: benchPlayer.espnPlayerId! },
+                          [starter.espnPlayerId!, benchPlayer.espnPlayerId!]
+                        )
+                    : undefined
+                }
+              />
+              {canExecute && emptyStarterSlots.length > 0 && (
+                <EmptySlotsSection
+                  slots={emptyStarterSlots}
+                  lookup={lookup}
+                  bench={bench}
+                  phaseFor={phaseFor}
+                  locked={!entitled}
+                  onFill={(slot, benchPlayer) =>
                     executeLineupMove(
-                      { kind: "swap", starterEspnPlayerId: starter.espnPlayerId!, benchEspnPlayerId: benchPlayer.espnPlayerId! },
-                      [starter.espnPlayerId!, benchPlayer.espnPlayerId!]
+                      { kind: "fill", emptySlotLineupId: slot.lineupSlotId, benchEspnPlayerId: benchPlayer.espnPlayerId! },
+                      [benchPlayer.espnPlayerId!]
                     )
-                : undefined
-            }
-          />
-          {canExecute && emptyStarterSlots.length > 0 && (
-            <EmptySlotsSection
-              slots={emptyStarterSlots}
-              lookup={lookup}
-              bench={bench}
-              phaseFor={phaseFor}
-              locked={!entitled}
-              onFill={(slot, benchPlayer) =>
-                executeLineupMove(
-                  { kind: "fill", emptySlotLineupId: slot.lineupSlotId, benchEspnPlayerId: benchPlayer.espnPlayerId! },
-                  [benchPlayer.espnPlayerId!]
-                )
-              }
-            />
-          )}
-          {(roster?.pendingTransactions.length ?? 0) > 0 && (
-            <PendingMovesSection
-              pendingTransactions={roster?.pendingTransactions ?? []}
-              waiverRank={roster?.waiverRank ?? null}
-              isFaabLeague={roster?.isFaabLeague ?? false}
-              resolvePlayerName={resolvePlayerName}
-              phaseFor={phaseFor}
-              entitled={!!entitled}
-              onCancel={executeCancelClaim}
-              onUpdateBid={executeUpdateBid}
-            />
-          )}
-          <RosterSection
-            title="Bench"
-            players={bench}
-            season={roster?.signalsSeason ?? null}
-            seasonType={roster?.signalsSeasonType ?? null}
-            week={roster?.signalsWeek ?? null}
-          />
+                  }
+                />
+              )}
+              {(roster?.pendingTransactions.length ?? 0) > 0 && (
+                <PendingMovesSection
+                  pendingTransactions={roster?.pendingTransactions ?? []}
+                  waiverRank={roster?.waiverRank ?? null}
+                  isFaabLeague={roster?.isFaabLeague ?? false}
+                  resolvePlayerName={resolvePlayerName}
+                  phaseFor={phaseFor}
+                  entitled={!!entitled}
+                  onCancel={executeCancelClaim}
+                  onUpdateBid={executeUpdateBid}
+                />
+              )}
+              <RosterSection
+                title="Bench"
+                players={bench}
+                season={roster?.signalsSeason ?? null}
+                seasonType={roster?.signalsSeasonType ?? null}
+                week={roster?.signalsWeek ?? null}
+              />
 
-          {canExecute && espnRecommendation && (
-            <EspnRecommendationSection
-              recommendation={espnRecommendation}
-              locked={!entitled}
-              phaseFor={phaseFor}
-              onExecute={() =>
-                executeLineupMove(
-                  {
-                    kind: "espnRecommendation",
-                    items: espnRecommendation.items.map((i) => ({
-                      espnPlayerId: i.espnPlayerId,
-                      fromLineupSlotId: i.fromLineupSlotId,
-                      toLineupSlotId: i.toLineupSlotId,
-                    })),
-                  },
-                  espnRecommendation.items.map((i) => i.espnPlayerId)
-                )
-              }
-            />
+              {!roster?.signalsWeek && (
+                <div className="rounded-card border border-dashed border-wire px-4 py-3 text-sm text-chalk-dim">
+                  {isPastSeason
+                    ? "Close-call reasoning is only tracked for the live season, not past years."
+                    : "No live signals for the current week yet — check back once the season's underway."}
+                </div>
+              )}
+            </>
           )}
+        </main>
 
-          {canExecute && (
+        {/* RIGHT SIDEBAR — everything Auto-Pilot/the free suggestions
+            engine thinks you SHOULD do but hasn't done for you: ESPN's own
+            recommendation, IR moves, waiver claims, and browsing free
+            agents yourself. Grouped together as "actions on offer" next
+            to (not buried beneath) the roster they'd change. */}
+        {players && canExecute && (
+          <aside className="flex flex-col gap-6 lg:sticky lg:top-[73px] lg:order-3 lg:max-h-[calc(100vh-89px)] lg:self-start lg:overflow-y-auto lg:pb-4">
+            {espnRecommendation && (
+              <EspnRecommendationSection
+                recommendation={espnRecommendation}
+                locked={!entitled}
+                phaseFor={phaseFor}
+                onExecute={() =>
+                  executeLineupMove(
+                    {
+                      kind: "espnRecommendation",
+                      items: espnRecommendation.items.map((i) => ({
+                        espnPlayerId: i.espnPlayerId,
+                        fromLineupSlotId: i.fromLineupSlotId,
+                        toLineupSlotId: i.toLineupSlotId,
+                      })),
+                    },
+                    espnRecommendation.items.map((i) => i.espnPlayerId)
+                  )
+                }
+              />
+            )}
+
             <IRSuggestionsSection
               suggestions={irSuggestions}
               error={suggestionsError}
@@ -889,9 +919,7 @@ function DashboardContent() {
               phaseFor={phaseFor}
               onMove={(s) => executeLineupMove({ kind: "moveToIR", benchEspnPlayerId: s.benchEspnPlayerId }, [s.benchEspnPlayerId])}
             />
-          )}
 
-          {canExecute && (
             <WaiverSuggestionsSection
               suggestions={waiverSuggestions}
               error={suggestionsError}
@@ -900,48 +928,44 @@ function DashboardContent() {
               isFaabLeague={roster?.isFaabLeague ?? false}
               onAdd={(s, bidAmount) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName, bidAmount)}
             />
-          )}
 
-          {canExecute && activeLeagueId && (
-            <div ref={freeAgentsRef}>
-              <FreeAgentsSection
-                positionSlotId={freeAgentPositionSlotId}
-                players={freeAgents}
-                loadError={freeAgentsError}
-                onSelectPosition={selectFreeAgentPosition}
-                bench={bench}
-                lookup={lookup}
-                locked={!entitled}
-                phaseFor={phaseFor}
-                pendingAddIds={pendingAddIds}
-                waiverRank={roster?.waiverRank ?? null}
-                leagueSize={roster?.leagueSize ?? null}
-                isFaabLeague={roster?.isFaabLeague ?? true}
-                positionContention={roster?.positionContention ?? {}}
-                onAdd={(freeAgent, dropPlayer, bidAmount) =>
-                  executeWaiverClaim(
-                    freeAgent.espnPlayerId,
-                    freeAgent.name,
-                    freeAgent.status,
-                    dropPlayer?.espnPlayerId ?? null,
-                    dropPlayer?.name,
-                    bidAmount
-                  )
-                }
-              />
-            </div>
-          )}
+            {activeLeagueId && (
+              <div ref={freeAgentsRef}>
+                <FreeAgentsSection
+                  positionSlotId={freeAgentPositionSlotId}
+                  players={freeAgents}
+                  loadError={freeAgentsError}
+                  onSelectPosition={selectFreeAgentPosition}
+                  bench={bench}
+                  lookup={lookup}
+                  locked={!entitled}
+                  phaseFor={phaseFor}
+                  pendingAddIds={pendingAddIds}
+                  waiverRank={roster?.waiverRank ?? null}
+                  leagueSize={roster?.leagueSize ?? null}
+                  isFaabLeague={roster?.isFaabLeague ?? true}
+                  positionContention={roster?.positionContention ?? {}}
+                  onAdd={(freeAgent, dropPlayer, bidAmount) =>
+                    executeWaiverClaim(
+                      freeAgent.espnPlayerId,
+                      freeAgent.name,
+                      freeAgent.status,
+                      dropPlayer?.espnPlayerId ?? null,
+                      dropPlayer?.name,
+                      bidAmount
+                    )
+                  }
+                />
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
 
-          {!roster?.signalsWeek && (
-            <div className="rounded-card border border-dashed border-wire px-4 py-3 text-sm text-chalk-dim">
-              {isPastSeason
-                ? "Close-call reasoning is only tracked for the live season, not past years."
-                : "No live signals for the current week yet — check back once the season's underway."}
-            </div>
-          )}
-        </>
-      )}
-    </main>
+      <footer className="mt-auto border-t border-wire px-6 py-5 text-center text-xs text-chalk-faint">
+        4TH &amp; LONG — real ESPN data, real reasoning.
+      </footer>
+    </div>
   );
 }
 
@@ -1148,7 +1172,7 @@ function AutopilotActivitySection({
         </p>
       )}
       {entries && entries.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <ul className="flex max-h-80 flex-col gap-2 overflow-y-auto pr-1">
           {entries.map((entry) => (
             <li key={entry.id} className="text-sm">
               <div className="flex items-center justify-between gap-2">
@@ -1199,7 +1223,7 @@ function LeagueActivitySection({ entries, error }: { entries: LeagueActivityEntr
       {!entries && <p className="text-sm text-chalk-dim">Loading…</p>}
       {entries && entries.length === 0 && <p className="text-sm text-chalk-dim">Nothing in the last 14 days.</p>}
       {entries && entries.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-1">
           {entries.map((entry, i) => (
             <li key={`${entry.topicId}-${i}`} className="flex items-center justify-between gap-2 text-sm">
               <span className={entry.label ? "text-chalk" : "text-chalk-dim"}>
