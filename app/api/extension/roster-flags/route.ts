@@ -48,11 +48,23 @@ export async function POST(req: Request) {
   const needsMatching = players.filter((p) => !p.sleeperPlayerId && p.name);
   const nameTeamIndex = new Map<string, string>();
   if (needsMatching.length > 0) {
-    const names = needsMatching.map((p) => p.name!);
+    // Filter candidates by TEAM, not by literal full_name — confirmed via a
+    // real repro that ESPN's raw fullName ("Kenneth Walker III", "Travis
+    // Etienne Jr.") often carries a suffix our cached Sleeper full_name
+    // ("Kenneth Walker", "Travis Etienne") doesn't. An exact `.in("full_name",
+    // ...)` prefilter silently returns zero rows for that player before
+    // normalizeName (which already strips suffixes) ever runs, nulling out
+    // the whole row — not just failing to match, but wiping the ESPN-
+    // supplied name/position/team the caller already had. Teams are a
+    // small, controlled vocabulary ESPN and Sleeper already agree on
+    // everywhere else in this codebase, so filtering by team is both safe
+    // and cheap, and it lets lookupByNameTeam's real normalization run
+    // against the correct candidate pool.
+    const teams = [...new Set(needsMatching.map((p) => p.team).filter((t): t is string => !!t))];
     const { data: candidates } = await admin
       .from("players")
       .select("sleeper_player_id, full_name, nfl_team")
-      .in("full_name", names.length > 0 ? names : [""]);
+      .in("nfl_team", teams.length > 0 ? teams : [""]);
     const index = buildNameTeamIndex(
       Object.fromEntries(
         (candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])

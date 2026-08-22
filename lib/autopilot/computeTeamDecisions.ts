@@ -97,11 +97,16 @@ export async function computeTeamDecisions(params: {
   // including the D/ST special-case (ESPN's "Patriots D/ST" vs Sleeper's
   // "New England Patriots" can't be name-matched, but Sleeper's defense
   // player_id is just the team abbreviation).
-  const names = detailed.players.map((p) => p.name);
+  // Filtering by team, not literal full_name — an exact-name prefilter
+  // silently drops any player whose ESPN fullName carries a suffix our
+  // cache doesn't ("Kenneth Walker III" vs "Kenneth Walker"), confirmed
+  // via a real repro. normalizeName (inside lookupByNameTeam) already
+  // strips those, but only for candidates that actually got fetched.
+  const teams = [...new Set(detailed.players.map((p) => p.team).filter((t): t is string => !!t))];
   const { data: candidates } = await admin
     .from("players")
     .select("sleeper_player_id, full_name, nfl_team")
-    .in("full_name", names.length > 0 ? names : [""]);
+    .in("nfl_team", teams.length > 0 ? teams : [""]);
   const nameTeamIndex = buildNameTeamIndex(
     Object.fromEntries((candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );
@@ -145,17 +150,18 @@ export async function computeTeamDecisions(params: {
   const lineupDecisions = computeLineupDecisions(roster, detailed.emptyStarterSlots, recommendations, draftBoard, irSlotCount);
 
   const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
-  const freeAgentNames: string[] = [];
+  const freeAgentTeams: string[] = [];
   const rawFreeAgentsByPosition = new Map<string, Awaited<ReturnType<typeof getEspnFreeAgents>>>();
   for (const { slotId, label } of WAIVER_CHECK_POSITIONS) {
     const freeAgents = await getEspnFreeAgents(espnLeagueId, seasonYear, detailed.scoringPeriodId, slotId, auth);
     rawFreeAgentsByPosition.set(label, freeAgents);
-    freeAgentNames.push(...freeAgents.map((fa) => fa.name));
+    freeAgentTeams.push(...freeAgents.map((fa) => fa.team).filter((t): t is string => !!t));
   }
+  // Same team-filter fix as the roster match above — see its comment.
   const { data: freeAgentCandidates } = await admin
     .from("players")
     .select("sleeper_player_id, full_name, nfl_team")
-    .in("full_name", freeAgentNames.length > 0 ? freeAgentNames : [""]);
+    .in("nfl_team", freeAgentTeams.length > 0 ? [...new Set(freeAgentTeams)] : [""]);
   const freeAgentNameTeamIndex = buildNameTeamIndex(
     Object.fromEntries((freeAgentCandidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );

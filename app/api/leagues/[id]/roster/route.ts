@@ -155,14 +155,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       await syncLeagueSettingsIfStale(admin, league.id, league.settings_synced_at, detailed.settings);
 
       // Match each ESPN roster player to our global sleeper_player_id by
-      // name+team. Scoped to an IN-list of this roster's names (~15-20
-      // players), so no pagination concern like the full-table lookups
-      // elsewhere in the signals pipeline.
-      const names = rosterPlayers.map((p) => p.name);
+      // name+team. Scoped to an IN-list of this roster's TEAMS (~9-10
+      // distinct teams for a ~15-20 player roster), so no pagination
+      // concern like the full-table lookups elsewhere in the signals
+      // pipeline — filtering by literal full_name instead (the previous
+      // approach) silently dropped any player whose ESPN fullName carries
+      // a suffix our cache doesn't ("Kenneth Walker III" vs "Kenneth
+      // Walker"), confirmed via a real repro: normalizeName already
+      // strips those, but only for candidates that actually got fetched,
+      // and an exact-name prefilter fetched zero for them.
+      const teams = [...new Set(rosterPlayers.map((p) => p.team).filter((t): t is string => !!t))];
       const { data: candidates } = await admin
         .from("players")
         .select("sleeper_player_id, full_name, nfl_team")
-        .in("full_name", names.length > 0 ? names : [""]);
+        .in("nfl_team", teams.length > 0 ? teams : [""]);
       const nameTeamIndex = buildNameTeamIndex(
         Object.fromEntries(
           (candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
