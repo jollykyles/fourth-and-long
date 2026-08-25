@@ -8,7 +8,7 @@ import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
 import { getEspnPositionAgainstOpponent } from "@/lib/espn/positionAgainstOpponent";
 import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn/matchupContext";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
-import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision } from "@/lib/autopilot/lineupDecisions";
+import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision, type LineupHold } from "@/lib/autopilot/lineupDecisions";
 import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision } from "@/lib/autopilot/waiverDecisions";
 
 // Same-position-only, mirrors SINGLE_POSITION_LINEUP_SLOTS in lib/espn/
@@ -42,6 +42,12 @@ export interface NamedEspnRecommendation {
 export interface TeamDecisions {
   detailed: EspnTeamRosterDetailed;
   lineupDecisions: LineupDecision[];
+  // Every current starter Auto-Pilot deliberately left alone this pass,
+  // with why — "why is McCaffrey still in at RB1" made visible instead of
+  // indistinguishable from "nothing ran." Purely informational, no
+  // execution path; see lineupDecisions.ts's own comment on why this is a
+  // separate type from LineupDecision rather than folded into it.
+  lineupHolds: LineupHold[];
   waiverDecisions: WaiverDecision[];
   // ESPN's own lineup-optimization opinion — see
   // lib/espn/recommendations.ts's own comment. Informational only right
@@ -147,7 +153,13 @@ export async function computeTeamDecisions(params: {
   const draftBoard = (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
 
   const irSlotCount = detailed.settings.lineupSlotCounts[String(IR_SLOT_ID)] ?? 0;
-  const lineupDecisions = computeLineupDecisions(roster, detailed.emptyStarterSlots, recommendations, draftBoard, irSlotCount);
+  const { decisions: lineupDecisions, holds: lineupHolds } = computeLineupDecisions(
+    roster,
+    detailed.emptyStarterSlots,
+    recommendations,
+    draftBoard,
+    irSlotCount
+  );
 
   const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
   const freeAgentTeams: string[] = [];
@@ -185,7 +197,15 @@ export async function computeTeamDecisions(params: {
     draftBoard
   );
 
-  const rawRecommendation = await getEspnLineupRecommendation(espnLeagueId, seasonYear, espnTeamId, auth);
+  // Best-effort, same discipline as schedules/positionAgainstOpponent above
+  // — genuinely informational only (see TeamDecisions' own doc comment), so
+  // a failure here must never take down lineupDecisions/lineupHolds/
+  // waiverDecisions, which have nothing to do with ESPN's own
+  // recommendation engine. Confirmed via a real 500 hitting this route
+  // live: ESPN returned 409 for a real league/team combination — the
+  // existing code had no defensive wrapping here despite the sibling
+  // fetches two lines up already establishing this exact pattern.
+  const rawRecommendation = await getEspnLineupRecommendation(espnLeagueId, seasonYear, espnTeamId, auth).catch(() => null);
   const playerNameById = new Map(detailed.players.map((p) => [p.espnPlayerId, p.name]));
   const espnRecommendation: NamedEspnRecommendation | null = rawRecommendation
     ? {
@@ -202,5 +222,5 @@ export async function computeTeamDecisions(params: {
       }
     : null;
 
-  return { detailed, lineupDecisions, waiverDecisions, espnRecommendation, matchups };
+  return { detailed, lineupDecisions, lineupHolds, waiverDecisions, espnRecommendation, matchups };
 }
