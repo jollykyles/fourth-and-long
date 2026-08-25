@@ -251,6 +251,17 @@ interface IRSuggestion {
   reason: string;
 }
 
+// Mirrors lib/autopilot/lineupDecisions.ts's LineupHold exactly — why
+// Auto-Pilot's real decision engine left a given starter alone, not a
+// suggestion (there's nothing to execute here). Keyed by espnPlayerId so
+// PlayerRow can look up "why is this exact starter in" without needing to
+// know which lineup slot it's rendering.
+interface LineupHold {
+  espnPlayerId: number;
+  name: string;
+  reason: string;
+}
+
 // Mirrors lib/autopilot/computeTeamDecisions.ts's NamedEspnRecommendation
 // exactly — ESPN's own lineup-optimization opinion, not this project's.
 interface EspnRecommendation {
@@ -424,6 +435,7 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
   const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
+  const [lineupHolds, setLineupHolds] = useState<LineupHold[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -431,6 +443,7 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
       setWaiverSuggestions(null);
       setIRSuggestions(null);
       setEspnRecommendation(undefined);
+      setLineupHolds(null);
       return;
     }
     fetch(`/api/leagues/${leagueId}/suggestions`, { cache: "no-store" })
@@ -443,11 +456,12 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
         setWaiverSuggestions(data.waiverDecisions);
         setIRSuggestions((data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"));
         setEspnRecommendation(data.espnRecommendation);
+        setLineupHolds(data.lineupHolds ?? []);
       })
       .catch(() => setError("Couldn't load suggestions."));
   }, [leagueId, enabled]);
 
-  return { waiverSuggestions, irSuggestions, espnRecommendation, error };
+  return { waiverSuggestions, irSuggestions, espnRecommendation, lineupHolds, error };
 }
 
 function useDraftBoard(enabled: boolean) {
@@ -496,6 +510,7 @@ function DashboardContent() {
     waiverSuggestions,
     irSuggestions,
     espnRecommendation,
+    lineupHolds,
     error: suggestionsError,
   } = useSuggestions(activeLeagueId, canExecute);
   const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
@@ -850,6 +865,7 @@ function DashboardContent() {
                         )
                     : undefined
                 }
+                holds={lineupHolds ?? undefined}
               />
               {canExecute && emptyStarterSlots.length > 0 && (
                 <EmptySlotsSection
@@ -1502,6 +1518,7 @@ function RosterSection({
   phaseFor,
   locked,
   onSwap,
+  holds,
 }: {
   title: string;
   players: RosterPlayer[];
@@ -1517,6 +1534,10 @@ function RosterSection({
   phaseFor?: (espnPlayerId: number | null) => "idle" | "busy" | "success";
   locked?: boolean;
   onSwap?: (starter: RosterPlayer, benchPlayer: RosterPlayer) => void;
+  // Same starters-only scoping as bench/lookup/onSwap above — a hold
+  // explains why Auto-Pilot left a STARTER alone, there's no equivalent
+  // concept for a bench player.
+  holds?: LineupHold[];
 }) {
   if (players.length === 0) return null;
   return (
@@ -1535,6 +1556,7 @@ function RosterSection({
             phaseFor={phaseFor}
             locked={!!locked}
             onSwap={onSwap}
+            holdReason={holds?.find((h) => h.espnPlayerId === p.espnPlayerId)?.reason}
           />
         ))}
       </ul>
@@ -1864,6 +1886,7 @@ function PlayerRow({
   phaseFor,
   locked,
   onSwap,
+  holdReason,
 }: {
   player: RosterPlayer;
   season: string | null;
@@ -1874,9 +1897,15 @@ function PlayerRow({
   phaseFor?: (espnPlayerId: number | null) => "idle" | "busy" | "success";
   locked?: boolean;
   onSwap?: (starter: RosterPlayer, benchPlayer: RosterPlayer) => void;
+  // Why Auto-Pilot's real decision engine left this exact starter alone —
+  // see lib/autopilot/lineupDecisions.ts's LineupHold. Undefined for a
+  // bench player (holds are starters-only) or when Auto-Pilot's
+  // suggestions haven't loaded/aren't available for this league yet.
+  holdReason?: string;
 }) {
   const suggestion = bench && lookup ? findSuggestion(player.position, player.sleeperPlayerId, lookup, bench) : null;
   const phase = phaseFor?.(player.espnPlayerId) ?? "idle";
+  const [whyExpanded, setWhyExpanded] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -1953,6 +1982,14 @@ function PlayerRow({
               {player.injuryStatus}
             </span>
           )}
+          {holdReason && (
+            <button
+              onClick={() => setWhyExpanded((e) => !e)}
+              className="rounded-full bg-board-raised px-2 py-0.5 text-xs font-medium text-chalk hover:bg-board-raised"
+            >
+              Why starting? {whyExpanded ? "▲" : "▼"}
+            </button>
+          )}
           {player.isCloseCall && (
             <button
               onClick={toggleExpand}
@@ -1971,6 +2008,9 @@ function PlayerRow({
           )}
         </div>
       </div>
+      {whyExpanded && holdReason && (
+        <div className="mt-2 rounded-card bg-board-raised p-3 text-xs text-chalk">{holdReason}</div>
+      )}
       {expanded && (
         <div className="mt-2 rounded-card bg-board-raised p-3 text-xs text-chalk">
           {loading && "Thinking…"}

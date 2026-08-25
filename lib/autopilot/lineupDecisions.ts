@@ -72,6 +72,22 @@ export interface DraftBoardRank {
   rank: number;
 }
 
+// Explains a starter Auto-Pilot deliberately left alone — the inverse of a
+// "swap" LineupDecision, built from the exact same per-starter comparison
+// (bestBenchOption, verdict, injury/bye/projection checks) rather than a
+// second pass that could silently drift from what the engine actually
+// decided. Never executable — there's no action to take on a hold, only an
+// explanation — which is why this is a separate type from LineupDecision
+// rather than a new "kind" folded into that union; every LineupDecision
+// consumer (the cron's execution loop especially) should never need to
+// know holds exist at all.
+export interface LineupHold {
+  espnPlayerId: number;
+  name: string;
+  lineupSlotId: number;
+  reason: string;
+}
+
 export type LineupDecision =
   | {
       kind: "swap";
@@ -177,21 +193,38 @@ export function computeLineupDecisions(
   // proposed. Not the same as "currently open" — occupied slots are
   // computed from `roster` itself below.
   irSlotCount = 0
-): LineupDecision[] {
+): { decisions: LineupDecision[]; holds: LineupHold[] } {
   const recommendations = new Map(recommendationsInput.map((r) => [r.sleeperPlayerId, r.verdict]));
   const ranks = buildRankLookup(draftBoardInput);
   const bench = roster.filter((p) => !p.isStarter);
   const claimedEspnPlayerIds = new Set<number>();
   const decisions: LineupDecision[] = [];
+  const holds: LineupHold[] = [];
 
   for (const starter of roster.filter((p) => p.isStarter)) {
     if (!starter.position) continue;
     // A locked starter's game has already kicked off — ESPN would reject
     // benching them outright, so there's nothing to decide here at all.
-    if (starter.gameLocked) continue;
+    if (starter.gameLocked) {
+      holds.push({
+        espnPlayerId: starter.espnPlayerId,
+        name: starter.name,
+        lineupSlotId: starter.lineupSlotId,
+        reason: `${starter.name}'s game has already started — locked in for this week regardless of anything else.`,
+      });
+      continue;
+    }
 
     const option = bestBenchOption(starter.position, bench, claimedEspnPlayerIds, ranks, recommendations);
-    if (!option) continue;
+    if (!option) {
+      holds.push({
+        espnPlayerId: starter.espnPlayerId,
+        name: starter.name,
+        lineupSlotId: starter.lineupSlotId,
+        reason: `No ${starter.position} on the bench to even compare against.`,
+      });
+      continue;
+    }
 
     const verdict = verdictFor(starter.sleeperPlayerId, recommendations);
     const isOutInjury = starter.injuryStatus !== null && OUT_INJURY_STATUSES.has(starter.injuryStatus);
@@ -203,7 +236,32 @@ export function computeLineupDecisions(
       starter.projectedPoints !== null &&
       option.projectedPoints !== null &&
       option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
-    if (!(verdict === "sit" || isOutInjury || starter.onBye || isProjectionUpgrade)) continue;
+    if (!(verdict === "sit" || isOutInjury || starter.onBye || isProjectionUpgrade)) {
+      // Same comparison the swap trigger above just failed, narrated
+      // instead of discarded — this is the actual "why is McCaffrey still
+      // in at RB1" case: a real bench alternative exists, but nothing about
+      // it clears the bar to act on.
+      const verdictClause =
+        verdict === "start"
+          ? `Verdict "start" this week`
+          : verdict === "flex-toss-up"
+            ? "Rated a toss-up, not a clear downgrade"
+            : "No injury, bye, or sit-verdict signal";
+      const edge = option.projectedPoints !== null && starter.projectedPoints !== null ? option.projectedPoints - starter.projectedPoints : null;
+      const comparisonClause =
+        edge !== null
+          ? edge > 0
+            ? ` — bench's ${option.player.name} projects ${edge.toFixed(1)} pt${edge === 1 ? "" : "s"} higher, but that's under the ${PROJECTION_SWAP_MARGIN}-pt bar to trigger a swap`
+            : ` — projected ${starter.projectedPoints!.toFixed(1)} pts vs bench's best of ${option.projectedPoints!.toFixed(1)}`
+          : ` — ranked ahead of the best bench option (#${option.rank ?? "unranked"})`;
+      holds.push({
+        espnPlayerId: starter.espnPlayerId,
+        name: starter.name,
+        lineupSlotId: starter.lineupSlotId,
+        reason: `${verdictClause}${comparisonClause}.`,
+      });
+      continue;
+    }
 
     claimedEspnPlayerIds.add(option.player.espnPlayerId);
 
@@ -287,5 +345,5 @@ export function computeLineupDecisions(
     }
   }
 
-  return decisions;
+  return { decisions, holds };
 }

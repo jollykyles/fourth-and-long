@@ -30,21 +30,21 @@ describe("computeLineupDecisions — swap trigger", () => {
   it("proposes nothing when there's no bench option at the starter's position", () => {
     const starter = player({ isStarter: true, position: "RB" });
     const bench = player({ isStarter: false, position: "WR" });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toEqual([]);
   });
 
   it("proposes nothing when nothing triggers (no verdict, no injury, no bye, no lock, no projection edge)", () => {
     const starter = player({ isStarter: true, position: "RB", projectedPoints: 10 });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 11 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toEqual([]);
   });
 
   it("swaps a starter with a 'sit' verdict", () => {
     const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
     const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
-    const decisions = computeLineupDecisions(
+    const { decisions } = computeLineupDecisions(
       [starter, bench],
       [],
       [{ sleeperPlayerId: "s1", verdict: "sit" }],
@@ -57,7 +57,7 @@ describe("computeLineupDecisions — swap trigger", () => {
   it("swaps an OUT starter", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toHaveLength(1);
     expect(decisions[0]).toMatchObject({ kind: "swap" });
   });
@@ -65,14 +65,14 @@ describe("computeLineupDecisions — swap trigger", () => {
   it("swaps an INJURY_RESERVE starter", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "INJURY_RESERVE" });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toHaveLength(1);
   });
 
   it("swaps a starter on bye", () => {
     const starter = player({ isStarter: true, position: "RB", onBye: true });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toHaveLength(1);
     expect((decisions[0] as { reason: string }).reason).toMatch(/bye/i);
   });
@@ -80,7 +80,7 @@ describe("computeLineupDecisions — swap trigger", () => {
   it("does not swap a locked starter, even if they'd otherwise qualify (sit + bye)", () => {
     const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1", onBye: true, gameLocked: true });
     const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
-    const decisions = computeLineupDecisions(
+    const { decisions } = computeLineupDecisions(
       [starter, bench],
       [],
       [{ sleeperPlayerId: "s1", verdict: "sit" }],
@@ -92,14 +92,14 @@ describe("computeLineupDecisions — swap trigger", () => {
   it("swaps on a projection edge at or above the margin (2.0 pts)", () => {
     const starter = player({ isStarter: true, position: "RB", projectedPoints: 10 });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 12 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toHaveLength(1);
   });
 
   it("does not swap on a projection edge under the margin", () => {
     const starter = player({ isStarter: true, position: "RB", projectedPoints: 10 });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 11.9 });
-    const decisions = computeLineupDecisions([starter, bench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], []);
     expect(decisions).toEqual([]);
   });
 });
@@ -108,7 +108,7 @@ describe("computeLineupDecisions — bench candidate exclusions", () => {
   it("never offers a bench player with a 'sit' verdict as the replacement", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const badBench = player({ isStarter: false, position: "RB", sleeperPlayerId: "bad", projectedPoints: 20 });
-    const decisions = computeLineupDecisions(
+    const { decisions } = computeLineupDecisions(
       [starter, badBench],
       [],
       [{ sleeperPlayerId: "bad", verdict: "sit" }],
@@ -120,21 +120,21 @@ describe("computeLineupDecisions — bench candidate exclusions", () => {
   it("never offers an OUT/INJURY_RESERVE bench player as the replacement", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const badBench = player({ isStarter: false, position: "RB", injuryStatus: "OUT", projectedPoints: 20 });
-    const decisions = computeLineupDecisions([starter, badBench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, badBench], [], [], []);
     expect(decisions).toEqual([]);
   });
 
   it("never offers a bye-week bench player as the replacement", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const badBench = player({ isStarter: false, position: "RB", onBye: true, projectedPoints: 20 });
-    const decisions = computeLineupDecisions([starter, badBench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, badBench], [], [], []);
     expect(decisions).toEqual([]);
   });
 
   it("never offers a locked bench player as the replacement", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const badBench = player({ isStarter: false, position: "RB", gameLocked: true, projectedPoints: 20 });
-    const decisions = computeLineupDecisions([starter, badBench], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, badBench], [], [], []);
     expect(decisions).toEqual([]);
   });
 
@@ -142,7 +142,7 @@ describe("computeLineupDecisions — bench candidate exclusions", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const worse = player({ isStarter: false, position: "RB", name: "Worse", projectedPoints: 8 });
     const better = player({ isStarter: false, position: "RB", name: "Better", projectedPoints: 15 });
-    const decisions = computeLineupDecisions([starter, worse, better], [], [], []);
+    const { decisions } = computeLineupDecisions([starter, worse, better], [], [], []);
     expect(decisions).toHaveLength(1);
     expect((decisions[0] as { benchName: string }).benchName).toBe("Better");
   });
@@ -151,7 +151,7 @@ describe("computeLineupDecisions — bench candidate exclusions", () => {
     const starterA = player({ isStarter: true, position: "RB", name: "StarterA", injuryStatus: "OUT" });
     const starterB = player({ isStarter: true, position: "RB", name: "StarterB", injuryStatus: "OUT" });
     const onlyBench = player({ isStarter: false, position: "RB", name: "OnlyBench", projectedPoints: 5 });
-    const decisions = computeLineupDecisions([starterA, starterB, onlyBench], [], [], []);
+    const { decisions } = computeLineupDecisions([starterA, starterB, onlyBench], [], [], []);
     expect(decisions).toHaveLength(1);
   });
 });
@@ -160,7 +160,7 @@ describe("computeLineupDecisions — empty slot fill", () => {
   it("fills an empty slot with a ranked bench player, no trigger required", () => {
     const bench = player({ isStarter: false, position: "WR", sleeperPlayerId: "b1" });
     const emptySlots: DecisionEmptySlot[] = [{ lineupSlotId: 4, position: "WR" }];
-    const decisions = computeLineupDecisions(
+    const { decisions } = computeLineupDecisions(
       [bench],
       emptySlots,
       [],
@@ -172,7 +172,7 @@ describe("computeLineupDecisions — empty slot fill", () => {
 
   it("proposes nothing for an empty slot with no eligible bench player", () => {
     const emptySlots: DecisionEmptySlot[] = [{ lineupSlotId: 4, position: "WR" }];
-    const decisions = computeLineupDecisions([], emptySlots, [], []);
+    const { decisions } = computeLineupDecisions([], emptySlots, [], []);
     expect(decisions).toEqual([]);
   });
 });
@@ -180,27 +180,27 @@ describe("computeLineupDecisions — empty slot fill", () => {
 describe("computeLineupDecisions — moveToIR", () => {
   it("moves an INJURY_RESERVE bench player to IR when a slot is open", () => {
     const bench = player({ isStarter: false, injuryStatus: "INJURY_RESERVE" });
-    const decisions = computeLineupDecisions([bench], [], [], [], 1);
+    const { decisions } = computeLineupDecisions([bench], [], [], [], 1);
     expect(decisions).toHaveLength(1);
     expect(decisions[0]).toMatchObject({ kind: "moveToIR", benchEspnPlayerId: bench.espnPlayerId });
   });
 
   it("does NOT move a plain OUT bench player to IR (only the confirmed-working INJURY_RESERVE case)", () => {
     const bench = player({ isStarter: false, injuryStatus: "OUT" });
-    const decisions = computeLineupDecisions([bench], [], [], [], 1);
+    const { decisions } = computeLineupDecisions([bench], [], [], [], 1);
     expect(decisions).toEqual([]);
   });
 
   it("proposes no IR move when the league has no IR slots", () => {
     const bench = player({ isStarter: false, injuryStatus: "INJURY_RESERVE" });
-    const decisions = computeLineupDecisions([bench], [], [], [], 0);
+    const { decisions } = computeLineupDecisions([bench], [], [], [], 0);
     expect(decisions).toEqual([]);
   });
 
   it("respects IR slot capacity, counting players already sitting in IR", () => {
     const alreadyInIR = player({ isStarter: false, injuryStatus: "INJURY_RESERVE", lineupSlotId: IR_SLOT_ID });
     const wantsIR = player({ isStarter: false, injuryStatus: "INJURY_RESERVE" });
-    const decisions = computeLineupDecisions([alreadyInIR, wantsIR], [], [], [], 1);
+    const { decisions } = computeLineupDecisions([alreadyInIR, wantsIR], [], [], [], 1);
     expect(decisions).toEqual([]);
   });
 
@@ -213,8 +213,63 @@ describe("computeLineupDecisions — moveToIR", () => {
     // in bestBenchOption), so nothing should fire twice for it regardless —
     // this asserts the whole pass stays internally consistent rather than
     // double-booking one player across two decision kinds.
-    const decisions = computeLineupDecisions([starter, bench], [], [], [], 1);
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], [], 1);
     const claimedIds = decisions.map((d) => (d as { benchEspnPlayerId?: number }).benchEspnPlayerId).filter(Boolean);
     expect(new Set(claimedIds).size).toBe(claimedIds.length);
+  });
+});
+
+describe("computeLineupDecisions — holds (why a starter was left alone)", () => {
+  it("explains a starter with no bench alternative at all", () => {
+    const starter = player({ isStarter: true, position: "RB" });
+    const bench = player({ isStarter: false, position: "WR" });
+    const { holds } = computeLineupDecisions([starter, bench], [], [], []);
+    expect(holds).toHaveLength(1);
+    expect(holds[0]).toMatchObject({ espnPlayerId: starter.espnPlayerId, name: starter.name });
+    expect(holds[0].reason).toMatch(/no rb.*bench/i);
+  });
+
+  it("explains a starter kept despite a real bench alternative that doesn't clear the bar", () => {
+    const starter = player({ isStarter: true, position: "RB", projectedPoints: 10 });
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 11 });
+    const { decisions, holds } = computeLineupDecisions([starter, bench], [], [], []);
+    expect(decisions).toEqual([]);
+    expect(holds).toHaveLength(1);
+    expect(holds[0].reason).toMatch(/1\.0 pt/);
+    expect(holds[0].reason).toMatch(/2-pt bar/);
+  });
+
+  it("explains a locked starter separately from an evaluated hold", () => {
+    const starter = player({ isStarter: true, position: "RB", gameLocked: true });
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 99 });
+    const { decisions, holds } = computeLineupDecisions([starter, bench], [], [], []);
+    expect(decisions).toEqual([]);
+    expect(holds).toHaveLength(1);
+    expect(holds[0].reason).toMatch(/already started/i);
+  });
+
+  it("never holds a starter it actually swapped out", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
+    const { decisions, holds } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "sit" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 5 }]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(holds.find((h) => h.espnPlayerId === starter.espnPlayerId)).toBeUndefined();
+  });
+
+  it("credits a 'start' verdict in the hold reason when one exists", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
+    const { holds } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "start" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 12 }]
+    );
+    expect(holds[0].reason).toMatch(/verdict "start"/i);
   });
 });
