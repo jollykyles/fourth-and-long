@@ -15,8 +15,20 @@ export function ExtensionAccountMenu({ email }: { email: string }) {
 
   useEffect(() => {
     if (!open) return;
+    // e.target is the wrong thing to check here — this whole panel lives
+    // inside a Shadow DOM (createShadowRootUi), and a listener registered
+    // on the top-level document only ever sees a shadow-crossing event's
+    // RETARGETED target (the shadow host element), never the real node
+    // that was actually clicked inside the shadow tree. That made
+    // containerRef.current.contains(e.target) false for every click
+    // anywhere in this panel, not just genuine outside clicks — closing
+    // the menu on mousedown before "Log out"/"Account settings" ever got
+    // its own click event, so nothing appeared to happen. composedPath()
+    // returns the real, un-retargeted path across shadow boundaries and
+    // fixes this.
     function onClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
+      const path = e.composedPath();
+      if (containerRef.current && !path.includes(containerRef.current)) setOpen(false);
     }
     document.addEventListener("mousedown", onClickOutside);
     return () => document.removeEventListener("mousedown", onClickOutside);
