@@ -86,6 +86,12 @@ export default async function MarketingHomePage() {
           ))}
         </div>
       </main>
+
+      <footer className="relative mx-auto w-full max-w-5xl px-6 py-6 text-center">
+        <Link href="/privacy" className="text-xs text-chalk-faint underline-offset-2 hover:text-chalk-dim hover:underline">
+          Privacy Policy
+        </Link>
+      </footer>
     </div>
   );
 }
