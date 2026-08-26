@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { postEspnLineupTransaction, postEspnWaiverTransaction, postEspnFreeAgentTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
-import { IR_SLOT_ID } from "@/lib/espn/client";
+import { IR_SLOT_ID, getEspnTeamRoster } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
@@ -12,6 +12,9 @@ import { SLEEPER_TO_SCHEMA_SEASON_TYPE } from "@/lib/signals/closeCallFlags";
 import { syncPlayers } from "@/lib/players/sync";
 import { refreshWeeklySignals } from "@/lib/signals/refresh";
 import { generateWeeklyRecommendations } from "@/lib/recommendations/generate";
+import { refreshPlayerNews } from "@/lib/signals/newsFingerprint";
+import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { mapWithConcurrency } from "@/lib/concurrency";
 
 // Vercel's default function timeout (10s on Hobby) is well under what this
 // route now actually takes — confirmed live: syncing the ~12k-player cache
@@ -21,6 +24,78 @@ import { generateWeeklyRecommendations } from "@/lib/recommendations/generate";
 // even this and needs revisiting if that happens, but this closes the gap
 // between what the route now does and what Vercel was ever told to allow it.
 export const maxDuration = 60;
+
+interface ManagedLeagueRow {
+  id: string;
+  espn_league_id: string;
+  espn_team_id: number;
+  season: string;
+  espn_s2_encrypted: string;
+  espn_swid_encrypted: string;
+}
+
+// Runs once per cron invocation, before generateWeeklyRecommendations, so
+// today's news can actually influence today's recommendations rather than
+// only tomorrow's — the per-league execution loop later in this route
+// fetches each roster again anyway (fresh, right before writing), so this
+// isn't reusable from there without introducing exactly the one-day-lag bug
+// this exists to avoid. Pure reads with no side effects on any specific
+// league, unlike the execution loop below (which has real write side
+// effects and must stay sequential) — these run concurrently.
+//
+// Resolves each roster player to BOTH its espnPlayerId (player_news_events
+// is ESPN-native, see that table's own migration comment) and a
+// sleeper_player_id (the transitional bridge into the still-sleeper-id-
+// keyed recommendations pipeline — see lib/signals/newsFingerprint.ts's own
+// comment on why this pairing is computed here rather than in that file). A
+// failure fetching any one league's roster just means that league's players
+// get no news coverage this run, not a broken cron.
+async function refreshNewsForManagedRosters(
+  leagues: ManagedLeagueRow[],
+  admin: ReturnType<typeof createAdminClient>
+): Promise<Map<string, number>> {
+  const sleeperToEspn = new Map<string, number>();
+  if (leagues.length === 0) return sleeperToEspn;
+
+  const perLeagueRosters = await mapWithConcurrency(leagues, 5, async (league) => {
+    try {
+      const auth = {
+        espnS2: decryptSecret(league.espn_s2_encrypted),
+        swid: decryptSecret(league.espn_swid_encrypted),
+      };
+      return await getEspnTeamRoster(league.espn_league_id, Number(league.season), league.espn_team_id, auth);
+    } catch (err) {
+      console.error("autopilot-run: roster pre-fetch failed for league", league.id, err);
+      return [];
+    }
+  });
+  const allPlayers = perLeagueRosters.flat();
+  if (allPlayers.length === 0) return sleeperToEspn;
+
+  // Same name+team matching lib/autopilot/computeTeamDecisions.ts already
+  // does per-league — reused here, not reimplemented.
+  const teams = [...new Set(allPlayers.map((p) => p.team).filter((t): t is string => !!t))];
+  const { data: candidates } = await admin
+    .from("players")
+    .select("sleeper_player_id, full_name, nfl_team")
+    .in("nfl_team", teams.length > 0 ? teams : [""]);
+  const nameTeamIndex = buildNameTeamIndex(
+    Object.fromEntries((candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
+  );
+  for (const p of allPlayers) {
+    const sleeperPlayerId =
+      p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(nameTeamIndex, p.name, p.team) : null;
+    if (sleeperPlayerId) sleeperToEspn.set(sleeperPlayerId, p.espnPlayerId);
+  }
+
+  try {
+    await refreshPlayerNews([...new Set(allPlayers.map((p) => p.espnPlayerId))]);
+  } catch (err) {
+    console.error("autopilot-run: news refresh failed", err);
+  }
+
+  return sleeperToEspn;
+}
 
 // Feeds the decision engines' "verdict" trigger (lib/autopilot/
 // lineupDecisions.ts's sit/start check) and the sleeper_player_id matching
@@ -36,7 +111,7 @@ export const maxDuration = 60;
 // has, in the right order, every day this route fires. Best-effort: a
 // failure in any one step must never abort the actual autopilot sweep below
 // it, which is why each is caught independently rather than let to throw.
-async function refreshDecisionInputs(): Promise<void> {
+async function refreshDecisionInputs(newsPlayerMap: Map<string, number>): Promise<void> {
   let nflState;
   try {
     nflState = await getNflState();
@@ -75,7 +150,7 @@ async function refreshDecisionInputs(): Promise<void> {
   }
 
   try {
-    await generateWeeklyRecommendations({ season: nflState.season, week: nflState.week, seasonType });
+    await generateWeeklyRecommendations({ season: nflState.season, week: nflState.week, seasonType, newsPlayerMap });
   } catch (err) {
     console.error("autopilot-run: recommendation generation failed", err);
   }
@@ -115,8 +190,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
-  await refreshDecisionInputs();
-
   const admin = createAdminClient();
   const { data: leagues, error } = await admin
     .from("leagues")
@@ -126,6 +199,12 @@ export async function GET(req: Request) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+
+  // Queried once, reused both for the news pre-pass (read-only, concurrent)
+  // and the execution loop below (sequential, real writes) — avoids a
+  // second identical query.
+  const newsPlayerMap = await refreshNewsForManagedRosters(leagues ?? [], admin);
+  await refreshDecisionInputs(newsPlayerMap);
 
   const results: Array<{ leagueId: string; status: string; detail?: string }> = [];
 

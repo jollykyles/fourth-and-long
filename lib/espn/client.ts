@@ -292,6 +292,7 @@ export async function getEspnLeagueDirectory(
 }
 
 export interface EspnRosterPlayer {
+  espnPlayerId: number;
   name: string;
   position: string;
   proTeamId: number;
@@ -319,6 +320,7 @@ export async function getEspnTeamRoster(
     // treat that as "nothing to flag" same as Sleeper/Sportradar's null.
     const status = player.injuryStatus;
     return {
+      espnPlayerId: entry.playerId,
       name: player.fullName,
       position: POSITION_MAP[player.defaultPositionId] ?? `POS_${player.defaultPositionId}`,
       proTeamId: player.proTeamId,

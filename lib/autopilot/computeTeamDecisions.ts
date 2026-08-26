@@ -143,7 +143,18 @@ export async function computeTeamDecisions(params: {
   }));
 
   const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([
-    admin.from("recommendations").select("sleeper_player_id, verdict").eq("season", seasonStr).eq("week", detailed.scoringPeriodId),
+    // Ordered ascending so the Map built below (last-write-wins on
+    // duplicate keys) naturally resolves to the MOST RECENT recommendation
+    // per player — previously unspecified/accidental, since multiple rows
+    // can exist per player/week as signal_hash (and now news_fingerprint)
+    // change over a season. Not a theoretical bug: news makes signal_hash
+    // change much more often than it used to.
+    admin
+      .from("recommendations")
+      .select("sleeper_player_id, verdict")
+      .eq("season", seasonStr)
+      .eq("week", detailed.scoringPeriodId)
+      .order("generated_at", { ascending: true }),
     admin.from("draft_board_entries").select("sleeper_player_id, position, rank").eq("season", seasonStr),
   ]);
   const recommendations = (recommendationRows ?? []).map((r) => ({

@@ -12,6 +12,7 @@ const NEWS_BASE_URL = "https://site.api.espn.com/apis/fantasy/v2/games/ffl/news/
 
 interface EspnNewsResponse {
   feed?: Array<{
+    id?: number;
     playerId?: number;
     type: string; // "Rotowire" (short factual update) | "Story" | "Media" (broader articles) — confirmed values, not exhaustive
     headline: string;
@@ -23,6 +24,12 @@ interface EspnNewsResponse {
 
 export interface PlayerNewsItem {
   espnPlayerId: number;
+  // ESPN's own item id — confirmed live and stable across repeated fetches
+  // (a real dedup key, not a guess). One real injury event produced three
+  // separate Rotowire items within ~90 minutes as the story developed, each
+  // with its own id — see lib/signals/newsFingerprint.ts, which is what
+  // actually needs this to dedupe/pick "the most recent one" correctly.
+  espnNewsId: number;
   type: string;
   headline: string;
   story: string | null;
@@ -44,9 +51,10 @@ export async function getPlayerNews(espnPlayerIds: number[]): Promise<PlayerNews
 
   const items: PlayerNewsItem[] = [];
   for (const item of data.feed ?? []) {
-    if (typeof item.playerId !== "number") continue;
+    if (typeof item.playerId !== "number" || typeof item.id !== "number") continue;
     items.push({
       espnPlayerId: item.playerId,
+      espnNewsId: item.id,
       type: item.type,
       headline: item.headline,
       story: item.story ?? item.description ?? null,
