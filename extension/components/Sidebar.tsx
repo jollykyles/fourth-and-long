@@ -6,7 +6,10 @@ import { DraftPlanSection } from "@/components/sidebar/DraftPlanSection";
 import { DraftBoardSection } from "@/components/sidebar/DraftBoardSection";
 import { InsightsSection } from "@/components/sidebar/InsightsSection";
 import { AutopilotPrompt } from "@/components/AutopilotPrompt";
+import { ExtensionAccountMenu } from "@/components/ExtensionAccountMenu";
 import { IconClose } from "@/components/icons";
+import { authStorage, type StoredAuth } from "@/lib/authStorage";
+import { WEB_APP_URL } from "@/lib/config";
 
 const SEASON = String(new Date().getFullYear());
 
@@ -48,6 +51,17 @@ export function Sidebar() {
   const roster = useEspnRoster(teamId);
   const hasDrafted = roster.players !== null && roster.players.length > 0;
 
+  // Everything below (roster, draft plan, board, insights) is real product
+  // value that used to render with no 4th & Long account at all — this is
+  // the deliberate hard gate that makes an account the front door instead
+  // of an afterthought link at the bottom of a working sidebar.
+  const [auth, setAuth] = useState<StoredAuth | null | undefined>(undefined);
+  useEffect(() => {
+    authStorage.getValue().then(setAuth);
+    const unwatch = authStorage.watch((value) => setAuth(value));
+    return unwatch;
+  }, []);
+
   const tabs: { key: Tab; label: string }[] = [
     { key: "roster", label: "Roster" },
     { key: "plan", label: hasDrafted ? "My Team" : "Draft Plan" },
@@ -57,7 +71,7 @@ export function Sidebar() {
 
   return (
     <>
-      {leagueId && teamId && roster.players !== null && !roster.viewingOtherTeam && (
+      {auth && leagueId && teamId && roster.players !== null && !roster.viewingOtherTeam && (
         <AutopilotPrompt
           leagueId={leagueId}
           teamId={teamId}
@@ -136,108 +150,165 @@ export function Sidebar() {
               4TH &amp; LONG
             </div>
           </div>
-          <button
-            onClick={() => setOpen(false)}
-            aria-label="Close"
-            style={{
-              background: "none",
-              border: "none",
-              color: "var(--chalk-dim)",
-              cursor: "pointer",
-              padding: 4,
-              borderRadius: 6,
-              display: "flex",
-              transition: "color 150ms ease, background 150ms ease",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.color = "var(--chalk)";
-              e.currentTarget.style.background = "var(--board-raised)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = "var(--chalk-dim)";
-              e.currentTarget.style.background = "none";
-            }}
-          >
-            <IconClose size={16} />
-          </button>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            gap: 4,
-            padding: "14px 18px",
-            borderBottom: "1px solid var(--wire)",
-          }}
-        >
-          {tabs.map((t) => (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {auth && <ExtensionAccountMenu email={auth.email} />}
             <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
+              onClick={() => setOpen(false)}
+              aria-label="Close"
               style={{
-                flex: 1,
-                padding: "7px 4px",
-                borderRadius: 6,
+                background: "none",
                 border: "none",
-                background: tab === t.key ? "var(--accent-o)" : "transparent",
-                color: tab === t.key ? "var(--board-deep)" : "var(--chalk-dim)",
-                font: tab === t.key ? "800 10.5px var(--font-body)" : "700 10.5px var(--font-body)",
-                letterSpacing: "0.02em",
+                color: "var(--chalk-dim)",
                 cursor: "pointer",
-                boxShadow: tab === t.key ? "0 2px 8px var(--accent-o-dim)" : "none",
-                transition: "background 160ms ease, color 160ms ease, box-shadow 160ms ease",
+                padding: 4,
+                borderRadius: 6,
+                display: "flex",
+                transition: "color 150ms ease, background 150ms ease",
               }}
               onMouseEnter={(e) => {
-                if (tab !== t.key) e.currentTarget.style.color = "var(--chalk)";
+                e.currentTarget.style.color = "var(--chalk)";
+                e.currentTarget.style.background = "var(--board-raised)";
               }}
               onMouseLeave={(e) => {
-                if (tab !== t.key) e.currentTarget.style.color = "var(--chalk-dim)";
+                e.currentTarget.style.color = "var(--chalk-dim)";
+                e.currentTarget.style.background = "none";
               }}
             >
-              {t.label}
+              <IconClose size={16} />
             </button>
-          ))}
+          </div>
         </div>
 
-        <div key={tab} className="animate-fade-up" style={{ flex: 1, overflowY: "auto", padding: 14 }}>
-          {tab === "roster" && (
-            <RosterSection
-              teamId={teamId}
-              players={roster.players}
-              season={roster.season}
-              seasonType={roster.seasonType}
-              week={roster.week}
-              error={roster.error}
-              viewingOtherTeam={roster.viewingOtherTeam}
-              onPlanDraft={() => setTab("board")}
-            />
-          )}
-          {tab === "plan" && (
-            <DraftPlanSection
-              leagueId={leagueId}
-              teamId={teamId}
-              rosterPlayers={roster.players}
-              rosterError={roster.error}
-              scoringPeriodId={roster.scoringPeriodId}
-              espnSeasonId={roster.espnSeasonId}
-              memberId={roster.memberId}
-              emptyStarterSlots={roster.emptyStarterSlots}
-              leagueName={roster.leagueName}
-              viewingOtherTeam={roster.viewingOtherTeam}
-              waiverRank={roster.waiverRank}
-              pendingTransactions={roster.pendingTransactions}
-              leagueSize={roster.leagueSize}
-              isFaabLeague={roster.isFaabLeague}
-              onLineupSwap={roster.applyLineupSwap}
-            />
-          )}
-          {tab === "board" && <DraftBoardSection />}
-          {tab === "insights" && (
-            <InsightsSection rosterPlayers={roster.players} viewingOtherTeam={roster.viewingOtherTeam} />
-          )}
-        </div>
+        {auth === undefined && (
+          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <p style={{ color: "var(--chalk-dim)", fontSize: 12 }}>Loading…</p>
+          </div>
+        )}
+
+        {auth === null && <SignInGate />}
+
+        {auth && (
+          <>
+            <div
+              style={{
+                display: "flex",
+                gap: 4,
+                padding: "14px 18px",
+                borderBottom: "1px solid var(--wire)",
+              }}
+            >
+              {tabs.map((t) => (
+                <button
+                  key={t.key}
+                  onClick={() => setTab(t.key)}
+                  style={{
+                    flex: 1,
+                    padding: "7px 4px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: tab === t.key ? "var(--accent-o)" : "transparent",
+                    color: tab === t.key ? "var(--board-deep)" : "var(--chalk-dim)",
+                    font: tab === t.key ? "800 10.5px var(--font-body)" : "700 10.5px var(--font-body)",
+                    letterSpacing: "0.02em",
+                    cursor: "pointer",
+                    boxShadow: tab === t.key ? "0 2px 8px var(--accent-o-dim)" : "none",
+                    transition: "background 160ms ease, color 160ms ease, box-shadow 160ms ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    if (tab !== t.key) e.currentTarget.style.color = "var(--chalk)";
+                  }}
+                  onMouseLeave={(e) => {
+                    if (tab !== t.key) e.currentTarget.style.color = "var(--chalk-dim)";
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div key={tab} className="animate-fade-up" style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+              {tab === "roster" && (
+                <RosterSection
+                  teamId={teamId}
+                  players={roster.players}
+                  season={roster.season}
+                  seasonType={roster.seasonType}
+                  week={roster.week}
+                  error={roster.error}
+                  viewingOtherTeam={roster.viewingOtherTeam}
+                  onPlanDraft={() => setTab("board")}
+                />
+              )}
+              {tab === "plan" && (
+                <DraftPlanSection
+                  leagueId={leagueId}
+                  teamId={teamId}
+                  rosterPlayers={roster.players}
+                  rosterError={roster.error}
+                  scoringPeriodId={roster.scoringPeriodId}
+                  espnSeasonId={roster.espnSeasonId}
+                  memberId={roster.memberId}
+                  emptyStarterSlots={roster.emptyStarterSlots}
+                  leagueName={roster.leagueName}
+                  viewingOtherTeam={roster.viewingOtherTeam}
+                  waiverRank={roster.waiverRank}
+                  pendingTransactions={roster.pendingTransactions}
+                  leagueSize={roster.leagueSize}
+                  isFaabLeague={roster.isFaabLeague}
+                  onLineupSwap={roster.applyLineupSwap}
+                />
+              )}
+              {tab === "board" && <DraftBoardSection />}
+              {tab === "insights" && (
+                <InsightsSection rosterPlayers={roster.players} viewingOtherTeam={roster.viewingOtherTeam} />
+              )}
+            </div>
+          </>
+        )}
       </div>
     </>
+  );
+}
+
+// The front door for everything else in this panel — roster viewing, draft
+// planning, the board, and insights all used to work with no 4th & Long
+// account at all, which meant the extension delivered its real value for
+// free with no sign-up funnel behind it. This is that funnel: nothing past
+// this gate renders until authStorage actually holds a token.
+function SignInGate() {
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 14,
+        padding: "0 28px",
+        textAlign: "center",
+      }}
+    >
+      <p style={{ margin: 0, color: "var(--chalk-dim)", fontSize: 13, lineHeight: 1.5 }}>
+        Sign in to 4th &amp; Long to see your roster, close-call badges, AI reasoning, and Auto-Pilot right on
+        this page.
+      </p>
+      <a
+        href={`${WEB_APP_URL}/extension/connect`}
+        target="_blank"
+        rel="noreferrer"
+        style={{
+          padding: "10px 22px",
+          borderRadius: 8,
+          background: "var(--accent-o)",
+          color: "var(--board-deep)",
+          font: "800 13px var(--font-body)",
+          textDecoration: "none",
+        }}
+      >
+        Sign in / Sign up
+      </a>
+    </div>
   );
 }
 
