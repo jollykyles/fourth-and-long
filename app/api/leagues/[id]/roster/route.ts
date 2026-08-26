@@ -31,6 +31,13 @@ interface RosterPlayer {
   injuryStatus: string | null;
   isStarter: boolean;
   isCloseCall: boolean;
+  // A verdict that genuinely changed since the prior recommendation for
+  // this player — see lib/signals/closeCallFlags.ts's VerdictTrend. null
+  // when there's nothing to compare (no prior recommendation) or nothing
+  // changed; independent of isCloseCall (a player can be trending down
+  // without currently being a fresh close call, or vice versa).
+  verdictTrend: "up" | "down" | null;
+  verdictTrendReason: string | null;
   // ESPN-only — false/null for Sleeper, which has no equivalent write path
   // (and so no autopilot decisions) to explain these against.
   onBye: boolean;
@@ -203,7 +210,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: "Unknown platform." }, { status: 400 });
     }
 
-    const { closeCallIds, signalsSeason, signalsWeek, signalsSeasonType } = await computeCloseCallFlags(
+    const { closeCallIds, trends, signalsSeason, signalsWeek, signalsSeasonType } = await computeCloseCallFlags(
       basePlayers,
       { season: String(league.season) }
     );
@@ -212,6 +219,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       .map((p) => ({
         ...p,
         isCloseCall: p.sleeperPlayerId ? closeCallIds.has(p.sleeperPlayerId) : false,
+        verdictTrend: p.sleeperPlayerId ? (trends.get(p.sleeperPlayerId)?.trend ?? null) : null,
+        verdictTrendReason: p.sleeperPlayerId ? (trends.get(p.sleeperPlayerId)?.reason ?? null) : null,
       }))
       .sort((a, b) => Number(b.isStarter) - Number(a.isStarter));
 

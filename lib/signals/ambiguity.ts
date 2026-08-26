@@ -18,6 +18,15 @@ export interface AmbiguityInput {
   gameStatus: GameStatus;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
+  // A real, recent ESPN news headline (lib/signals/newsFingerprint.ts) —
+  // optional/undefined for a caller that doesn't have news data on hand at
+  // all, null when there's genuinely none, or when this player isn't on an
+  // Auto-Pilot-managed roster (news coverage is scoped there for now, see
+  // that file's own comment). Any notable item is its own close-call
+  // trigger, same standing as a game-status change — real news breaks
+  // regardless of whether it also happens to move a practice report or
+  // snap share.
+  recentNewsHeadline?: string | null;
 }
 
 export interface AmbiguityResult {
@@ -55,6 +64,9 @@ export function scorePlayerAmbiguity(input: AmbiguityInput): AmbiguityResult {
     const from = Math.round((input.snapPctPrevAvg as number) * 100);
     const to = Math.round((input.snapPct as number) * 100);
     reasons.push(`Snap share moved ${from}% → ${to}%`);
+  }
+  if (input.recentNewsHeadline) {
+    reasons.push(`Recent news: ${input.recentNewsHeadline}`);
   }
 
   return { isCloseCall: reasons.length > 0, reasons };

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { scorePlayerAmbiguity } from "@/lib/signals/ambiguity";
+import { getNewsFingerprints } from "@/lib/signals/newsFingerprint";
 import { generateRecommendation } from "@/lib/claude/generate";
 
 // Called from both the web dashboard (cookie session) and the extension's
@@ -13,15 +14,26 @@ import { generateRecommendation } from "@/lib/claude/generate";
 // client because the global cache tables (players / player_weekly_signals /
 // recommendations) intentionally have no RLS policies — see supabase/migrations/0001_init.sql.
 //
-// Serves the cached recommendation for the player's current signal_hash if
-// one exists; otherwise generates it on the spot instead of waiting for the
-// next /api/recommendations/generate cron pass.
+// Serves the cached recommendation for the player's current (signal_hash,
+// news_fingerprint) pair if one exists; otherwise generates it on the spot
+// instead of waiting for the next cron pass. Must compute news_fingerprint
+// identically to app/api/cron/autopilot-run/route.ts's path (both go
+// through lib/signals/newsFingerprint.ts's getNewsFingerprints — never
+// re-derive this independently) or the two become disagreeing writers to
+// the same recommendations cache.
 export async function GET(req: Request, { params }: { params: Promise<{ playerId: string }> }) {
   const { playerId } = await params;
   const { searchParams } = new URL(req.url);
   const season = searchParams.get("season");
   const weekParam = searchParams.get("week");
   const seasonType = searchParams.get("seasonType") ?? "REG";
+  // Optional — the caller (dashboard/extension) already resolved this
+  // exact player's ESPN id from the same live roster read that gave it a
+  // sleeper_player_id to call this route with in the first place. Absent
+  // for a past-season/non-roster view, in which case this player just gets
+  // no news coverage, matching this phase's stated scope.
+  const espnPlayerIdParam = searchParams.get("espnPlayerId");
+  const espnPlayerId = espnPlayerIdParam ? Number(espnPlayerIdParam) : null;
   if (!season || !weekParam) {
     return NextResponse.json({ error: "season and week query params are required." }, { status: 400 });
   }
@@ -44,6 +56,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
   if (signalErr) return NextResponse.json({ error: signalErr.message }, { status: 500 });
   if (!signalRow) return NextResponse.json({ recommendation: null, isCloseCall: false });
 
+  const newsFingerprints =
+    espnPlayerId !== null && Number.isFinite(espnPlayerId) ? await getNewsFingerprints([espnPlayerId]) : new Map();
+  const news = espnPlayerId !== null ? newsFingerprints.get(espnPlayerId) : undefined;
+
   const ambiguity = scorePlayerAmbiguity({
     playerId,
     position: signalRow.players?.position ?? "",
@@ -53,27 +69,31 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     gameStatus: signalRow.game_status,
     snapPct: signalRow.snap_pct,
     snapPctPrevAvg: signalRow.snap_pct_prev_avg,
+    recentNewsHeadline: news?.headline ?? null,
   });
 
   if (!ambiguity.isCloseCall) {
     return NextResponse.json({ recommendation: null, isCloseCall: false });
   }
 
-  const { data: existing } = await admin
+  const newsFingerprint = news?.fingerprint ?? null;
+  let existingQuery = admin
     .from("recommendations")
     .select("*")
     .eq("sleeper_player_id", playerId)
     .eq("season", season)
     .eq("season_type", seasonType)
     .eq("week", week)
-    .eq("signal_hash", signalRow.signal_hash)
-    .maybeSingle();
+    .eq("signal_hash", signalRow.signal_hash);
+  existingQuery = newsFingerprint === null ? existingQuery.is("news_fingerprint", null) : existingQuery.eq("news_fingerprint", newsFingerprint);
+  const { data: existing } = await existingQuery.maybeSingle();
 
   if (existing) {
     return NextResponse.json({ recommendation: existing, isCloseCall: true, cacheHit: true });
   }
 
   try {
+    const recentNews = news ? `${news.headline}${news.story ? ` ${news.story}` : ""}` : null;
     const result = await generateRecommendation({
       playerName: signalRow.players?.full_name ?? playerId,
       position: signalRow.players?.position ?? "",
@@ -87,6 +107,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
       snapPct: signalRow.snap_pct,
       snapPctPrevAvg: signalRow.snap_pct_prev_avg,
       ambiguityReasons: ambiguity.reasons,
+      recentNews,
     });
 
     const { data: inserted, error: insertErr } = await admin
@@ -97,6 +118,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
         season_type: seasonType,
         week,
         signal_hash: signalRow.signal_hash,
+        news_fingerprint: newsFingerprint,
         is_close_call: true,
         verdict: result.verdict,
         reasoning_markdown: result.reasoningMarkdown,

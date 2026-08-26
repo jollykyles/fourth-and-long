@@ -19,6 +19,8 @@ interface RosterPlayer {
   injuryStatus: string | null;
   isStarter: boolean;
   isCloseCall: boolean;
+  verdictTrend: "up" | "down" | null;
+  verdictTrendReason: string | null;
   onBye: boolean;
   gameLocked: boolean;
   matchup: PlayerMatchup | null;
@@ -1906,6 +1908,7 @@ function PlayerRow({
   const suggestion = bench && lookup ? findSuggestion(player.position, player.sleeperPlayerId, lookup, bench) : null;
   const phase = phaseFor?.(player.espnPlayerId) ?? "idle";
   const [whyExpanded, setWhyExpanded] = useState(false);
+  const [trendExpanded, setTrendExpanded] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -1917,8 +1920,9 @@ function PlayerRow({
     if (!expanded && recommendation === undefined && player.sleeperPlayerId && season && seasonType && week) {
       setLoading(true);
       try {
+        const espnIdParam = player.espnPlayerId !== null ? `&espnPlayerId=${player.espnPlayerId}` : "";
         const res = await fetch(
-          `/api/recommendations/${player.sleeperPlayerId}?season=${season}&seasonType=${seasonType}&week=${week}`
+          `/api/recommendations/${player.sleeperPlayerId}?season=${season}&seasonType=${seasonType}&week=${week}${espnIdParam}`
         );
         const data = await res.json();
         setRecommendation(data.recommendation ?? null);
@@ -1982,6 +1986,16 @@ function PlayerRow({
               {player.injuryStatus}
             </span>
           )}
+          {player.verdictTrend && (
+            <button
+              onClick={() => setTrendExpanded((e) => !e)}
+              className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                player.verdictTrend === "up" ? "bg-accent-good/20 text-accent-good" : "bg-accent-x/20 text-accent-x"
+              }`}
+            >
+              {player.verdictTrend === "up" ? "▲" : "▼"}
+            </button>
+          )}
           {holdReason && (
             <button
               onClick={() => setWhyExpanded((e) => !e)}
@@ -2008,6 +2022,18 @@ function PlayerRow({
           )}
         </div>
       </div>
+      {trendExpanded && player.verdictTrendReason && (
+        <div className="mt-2 rounded-card bg-board-raised p-3 text-xs text-chalk">
+          <p
+            className={`mb-1 text-xs font-semibold uppercase tracking-wide ${
+              player.verdictTrend === "up" ? "text-accent-good" : "text-accent-x"
+            }`}
+          >
+            {player.verdictTrend === "up" ? "Trending up" : "Trending down"}
+          </p>
+          <p className="whitespace-pre-line">{player.verdictTrendReason}</p>
+        </div>
+      )}
       {whyExpanded && holdReason && (
         <div className="mt-2 rounded-card bg-board-raised p-3 text-xs text-chalk">{holdReason}</div>
       )}

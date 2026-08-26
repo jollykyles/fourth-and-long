@@ -17,6 +17,17 @@ How to read the signals you're given:
 - snapPct / snapPctPrevAvg: this week's offensive snap share vs. the
   player's trailing 3-game average. A swing here can mean a role change
   (bigger or smaller role) independent of any injury.
+- recentNews (when present): a real, recent news item about this player,
+  straight from beat reporters — not a summary you should take at face
+  value without judgment. Weigh it like a real fantasy analyst would: not
+  every injury mention means sit them. Consider severity (a player himself
+  downplaying it, or walking off under his own power, reads very
+  differently than being carted off), and remember that a team often
+  manages a banged-up player's workload down for a week or two even once
+  he's technically cleared to play, especially early in a long season when
+  there's no reason to rush a return. This item may also just be
+  unrelated postgame/roster news, not injury-relevant at all — use
+  judgment on whether it actually matters for this week's decision.
 
 Answer using the record_recommendation tool only. Keep reasoning to 2-3
 sentences, concrete and specific to the signals given — no generic filler
@@ -37,6 +48,10 @@ export interface PlayerSignalContext {
   snapPct: number | null;
   snapPctPrevAvg: number | null;
   ambiguityReasons: string[];
+  // A real, recent ESPN news headline + story text (lib/signals/
+  // newsFingerprint.ts), or null when there's none / this player isn't
+  // covered this phase (see that file's own scope note).
+  recentNews: string | null;
 }
 
 export function buildUserPrompt(ctx: PlayerSignalContext): string {
@@ -47,6 +62,7 @@ Week ${ctx.week}, ${ctx.season} season
 Practice: Wed ${ctx.practiceWed ?? "—"} / Thu ${ctx.practiceThu ?? "—"} / Fri ${ctx.practiceFri ?? "—"}
 Game status: ${ctx.gameStatus ?? "none listed"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
+Recent news: ${ctx.recentNews ?? "none"}
 
 Flagged as a close call because: ${ctx.ambiguityReasons.join("; ")}
 
