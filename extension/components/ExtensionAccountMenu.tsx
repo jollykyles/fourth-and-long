@@ -104,7 +104,14 @@ export function ExtensionAccountMenu({ email }: { email: string }) {
             <button
               onClick={() => {
                 setOpen(false);
-                authStorage.setValue(null);
+                // removeValue(), not setValue(null) — confirmed via live
+                // testing that setValue(null) silently left the stored
+                // token untouched (Sidebar.tsx's watch() never fired, so
+                // the panel stayed in the signed-in state after "logging
+                // out"). removeValue() maps to the real
+                // chrome.storage.local.remove() and reliably triggers the
+                // watcher, same as a genuine value change does.
+                authStorage.removeValue().catch((err) => console.error("4th & Long: sign-out failed", err));
               }}
               style={{
                 padding: "7px 8px",

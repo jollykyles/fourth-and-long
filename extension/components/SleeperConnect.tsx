@@ -65,7 +65,13 @@ export function SleeperConnect() {
   }
 
   async function disconnect() {
-    await sleeperLeagueStorage.setValue(null);
+    // removeValue(), not setValue(null) — see ExtensionAccountMenu.tsx's
+    // identical fix: setValue(null) was confirmed live to leave the old
+    // stored value untouched. Local state below still gets cleared either
+    // way, but that masked this from ever being noticed here — reopening
+    // the popup after a "disconnect" would silently bring the old league
+    // right back.
+    await sleeperLeagueStorage.removeValue();
     setConnected(null);
     setLeagueName(null);
     setRosters([]);
