@@ -5,7 +5,7 @@ import { sendEspnTransaction, sendEspnUpdateBid } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup, MyLeague } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import { FREE_AGENT_POSITIONS } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
@@ -687,7 +687,29 @@ const sectionHeaderStyle = {
 // app/(app)/extension/autopilot-connect on the web app for the actual
 // disclosure + consent step, and background.ts's autopilot-enable handler
 // for the capture that only happens after the user accepts it there.
+//
+// Fetches myLeagues itself (same call AutopilotPrompt.tsx already makes,
+// same "already connected" definition) rather than trusting the presence
+// of leagueId/teamId alone — those come from scraping the ESPN page URL,
+// which says nothing about whether THIS team has already been connected.
+// Without this check the banner showed on every My Team view regardless
+// of real connection state, a real bug: it kept telling already-connected,
+// Auto-Pilot-enabled users to "Connect free" as if nothing had happened.
 function AutopilotBanner({ leagueId, teamId, leagueName }: { leagueId: string; teamId: number; leagueName: string | null }) {
+  const [myLeagues, setMyLeagues] = useState<MyLeague[] | null>(null);
+
+  useEffect(() => {
+    callBackground<{ leagues: MyLeague[] }>({ type: "backend:myLeagues" })
+      .then((data) => setMyLeagues(data.leagues))
+      .catch(() => setMyLeagues([]));
+  }, []);
+
+  if (myLeagues === null) return null;
+  const alreadyConnected = myLeagues.some(
+    (l) => l.platform === "espn" && l.espn_league_id === leagueId && l.espn_team_id === teamId && l.autopilot_enabled
+  );
+  if (alreadyConnected) return null;
+
   const params = new URLSearchParams({
     leagueId,
     teamId: String(teamId),

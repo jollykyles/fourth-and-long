@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { AuthShell, authButtonClass, authInputClass } from "@/components/AuthShell";
 import { IconSpinner } from "@/components/icons";
+import { safeNextPath } from "@/lib/auth/nextParam";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +14,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  // Read from window.location directly (rather than useSearchParams) so
+  // this page can stay statically rendered — no Suspense boundary needed.
+  const [next, setNext] = useState<string | null>(null);
+  useEffect(() => {
+    setNext(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -27,7 +34,7 @@ export default function LoginPage() {
       setErrorMessage(error.message);
       return;
     }
-    router.push("/dashboard");
+    router.push(next ?? "/dashboard");
     router.refresh();
   }
 
@@ -38,7 +45,10 @@ export default function LoginPage() {
       footer={
         <>
           No account yet?{" "}
-          <Link href="/auth/signup" className="font-medium text-accent underline underline-offset-2">
+          <Link
+            href={next ? `/auth/signup?next=${encodeURIComponent(next)}` : "/auth/signup"}
+            className="font-medium text-accent underline underline-offset-2"
+          >
             Sign up
           </Link>
         </>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { AuthShell, authButtonClass, authInputClass } from "@/components/AuthShell";
 import { IconCheckCircle, IconLock, IconSpinner } from "@/components/icons";
+import { safeNextPath } from "@/lib/auth/nextParam";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -15,6 +16,11 @@ export default function SignupPage() {
   // flashing open, since the whole point is not letting a signup attempt
   // slip through during that gap.
   const [signupsEnabled, setSignupsEnabled] = useState<boolean | null>(null);
+  // See login/page.tsx's identical comment on why window.location directly.
+  const [next, setNext] = useState<string | null>(null);
+  useEffect(() => {
+    setNext(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
 
   useEffect(() => {
     fetch("/api/system/signups-enabled", { cache: "no-store" })
@@ -29,10 +35,12 @@ export default function SignupPage() {
     setErrorMessage("");
 
     const supabase = createClient();
+    const callbackUrl = new URL("/auth/callback", window.location.origin);
+    if (next) callbackUrl.searchParams.set("next", next);
     const { error } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+      options: { emailRedirectTo: callbackUrl.toString() },
     });
 
     if (error) {
@@ -69,7 +77,10 @@ export default function SignupPage() {
         footer={
           <>
             Already have an account?{" "}
-            <Link href="/auth/login" className="font-medium text-accent underline underline-offset-2">
+            <Link
+              href={next ? `/auth/login?next=${encodeURIComponent(next)}` : "/auth/login"}
+              className="font-medium text-accent underline underline-offset-2"
+            >
               Log in
             </Link>
           </>
@@ -90,7 +101,10 @@ export default function SignupPage() {
       footer={
         <>
           Already have an account?{" "}
-          <Link href="/auth/login" className="font-medium text-accent underline underline-offset-2">
+          <Link
+            href={next ? `/auth/login?next=${encodeURIComponent(next)}` : "/auth/login"}
+            className="font-medium text-accent underline underline-offset-2"
+          >
             Log in
           </Link>
         </>

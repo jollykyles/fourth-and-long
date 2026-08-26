@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BrandMark } from "@/components/AuthShell";
 import { AccountMenu } from "@/components/AccountMenu";
+import { IconPlus } from "@/components/icons";
 
 // The one persistent top bar for every signed-in page (/dashboard, /admin,
 // /account, the connect flows) — proxy.ts already guarantees a real
@@ -31,7 +32,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <BrandMark size={22} />
           <span className="font-display text-sm font-extrabold tracking-wide text-chalk">4TH &amp; LONG</span>
         </Link>
-        <AccountMenu email={user.email ?? ""} isAdmin={!!profile?.is_admin} />
+        <div className="flex items-center gap-3">
+          <Link
+            href="/leagues/connect/espn"
+            className="flex items-center gap-1.5 rounded-full border border-wire bg-board-raised/50 px-3 py-1.5 text-xs font-bold text-chalk transition-colors hover:border-wire-strong"
+          >
+            <IconPlus size={12} />
+            New team
+          </Link>
+          <AccountMenu email={user.email ?? ""} isAdmin={!!profile?.is_admin} />
+        </div>
       </header>
       <div className="flex flex-1 flex-col">{children}</div>
     </div>

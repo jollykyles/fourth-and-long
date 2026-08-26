@@ -38,6 +38,10 @@ export async function proxy(request: NextRequest) {
   const isProtected = PROTECTED_PATHS.some((p) => request.nextUrl.pathname.startsWith(p));
   if (isProtected && !user) {
     const loginUrl = new URL("/auth/login", request.url);
+    // Preserved so login/signup can send the user back to what they
+    // actually wanted (e.g. /extension/connect, to finish the extension's
+    // auth handoff) instead of always dumping them on /dashboard.
+    loginUrl.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 
