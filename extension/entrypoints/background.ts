@@ -107,6 +107,17 @@ export default defineBackground(() => {
       return;
     }
 
+    // Side-effect-free health check — lets the web app's
+    // useExtensionInstalled() hook detect whether this extension is
+    // installed at all (a real chrome.runtime.sendMessage to an id nobody
+    // has installed fails/times out with no response, which is the actual
+    // signal that hook reads; this branch is just what a real install
+    // responds with).
+    if ((message as { type?: unknown })?.type === "fourth-and-long:ping") {
+      sendResponse({ success: true });
+      return;
+    }
+
     if (isAuthBridgeMessage(message)) {
       authStorage.setValue({ token: message.token, email: message.email }).then(() => {
         sendResponse({ success: true });

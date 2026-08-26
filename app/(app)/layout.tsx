@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BrandMark } from "@/components/AuthShell";
 import { AccountMenu } from "@/components/AccountMenu";
+import { InstallExtensionBanner } from "@/components/InstallExtensionBanner";
 import { IconPlus } from "@/components/icons";
 
 // The one persistent top bar for every signed-in page (/dashboard, /admin,
@@ -43,6 +44,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <AccountMenu email={user.email ?? ""} isAdmin={!!profile?.is_admin} />
         </div>
       </header>
+      <InstallExtensionBanner />
       <div className="flex flex-1 flex-col">{children}</div>
     </div>
   );
