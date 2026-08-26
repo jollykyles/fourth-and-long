@@ -115,6 +115,25 @@ export default function AdminPage() {
     }
   }
 
+  const [resetSentFor, setResetSentFor] = useState<string | null>(null);
+
+  // Never sets a password directly — sends the user Supabase's own recovery
+  // email, same as a self-serve "forgot password" would. See the route's
+  // own comment for why an admin never learns/sets the new password itself.
+  async function resetPassword(profile: AdminProfile) {
+    setBusyId(profile.id + "reset");
+    setResetSentFor(null);
+    try {
+      const res = await fetch(`/api/admin/users/${profile.id}/reset-password`, { method: "POST" });
+      if (!res.ok) throw new Error((await res.json()).error ?? "Failed.");
+      setResetSentFor(profile.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function toggleSignups() {
     if (!data) return;
     setBusyId("signups");
@@ -212,7 +231,14 @@ export default function AdminPage() {
           {data.profiles.map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-3 rounded-card-lg border border-wire bg-board-raised/50 px-4 py-3 text-sm transition-colors hover:border-wire-strong">
               <span className="min-w-0 truncate text-chalk">{p.email}</span>
-              <div className="flex shrink-0 gap-2">
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  onClick={() => resetPassword(p)}
+                  disabled={busyId === p.id + "reset"}
+                  className="rounded-full bg-board px-2.5 py-1 text-xs font-medium text-chalk-dim transition-colors hover:text-chalk disabled:opacity-50"
+                >
+                  {resetSentFor === p.id ? "Reset email sent" : "Reset password"}
+                </button>
                 <button
                   onClick={() => toggleUserFlag(p, "autopilotAdminGrant")}
                   disabled={busyId === p.id + "autopilotAdminGrant"}
