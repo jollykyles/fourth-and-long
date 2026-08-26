@@ -159,7 +159,15 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       isFaabLeague = detailed.isFaabLeague;
       positionContention = detailed.positionContention;
 
-      await syncLeagueSettingsIfStale(admin, league.id, league.settings_synced_at, detailed.settings);
+      await syncLeagueSettingsIfStale(
+        admin,
+        league.id,
+        league.settings_synced_at,
+        league.team_name,
+        detailed.settings,
+        detailed.teamName,
+        detailed.teamLogoUrl
+      );
 
       // Match each ESPN roster player to our global sleeper_player_id by
       // name+team. Scoped to an IN-list of this roster's TEAMS (~9-10

@@ -76,15 +76,24 @@ export async function computeTeamDecisions(params: {
   admin: ReturnType<typeof createAdminClient>;
   leagueRowId: string;
   settingsSyncedAt: string | null;
+  existingTeamName: string | null;
   espnLeagueId: string;
   seasonYear: number;
   espnTeamId: number;
   auth: EspnAuth;
 }): Promise<TeamDecisions> {
-  const { admin, leagueRowId, settingsSyncedAt, espnLeagueId, seasonYear, espnTeamId, auth } = params;
+  const { admin, leagueRowId, settingsSyncedAt, existingTeamName, espnLeagueId, seasonYear, espnTeamId, auth } = params;
 
   const detailed = await getEspnTeamRosterDetailed(espnLeagueId, seasonYear, espnTeamId, auth);
-  await syncLeagueSettingsIfStale(admin, leagueRowId, settingsSyncedAt, detailed.settings);
+  await syncLeagueSettingsIfStale(
+    admin,
+    leagueRowId,
+    settingsSyncedAt,
+    existingTeamName,
+    detailed.settings,
+    detailed.teamName,
+    detailed.teamLogoUrl
+  );
 
   // Both public/unauthenticated and independent of this team's roster —
   // fetched in parallel rather than after. A failure in either must never

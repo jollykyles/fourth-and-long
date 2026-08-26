@@ -40,6 +40,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       admin,
       leagueRowId: league.id,
       settingsSyncedAt: league.settings_synced_at,
+      existingTeamName: league.team_name,
       espnLeagueId: league.espn_league_id,
       seasonYear: Number(league.season),
       espnTeamId: league.espn_team_id,
