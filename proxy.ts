@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 // Two jobs: keep the Supabase session cookie fresh on every request, and
 // gate the (app) route group behind being signed in. No subscription check
 // yet — that gets added once Lemon Squeezy billing exists.
-const PROTECTED_PATHS = ["/leagues", "/dashboard", "/settings", "/extension"];
+const PROTECTED_PATHS = ["/leagues", "/dashboard", "/settings", "/extension", "/admin", "/account"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });

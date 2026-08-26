@@ -3,7 +3,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { BrandMark } from "@/components/AuthShell";
 
 const CURRENT_SEASON = String(new Date().getFullYear());
 
@@ -768,11 +767,12 @@ function DashboardContent() {
 
   return (
     <div className="flex min-h-[calc(100vh-1px)] flex-col">
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-wire bg-board-deep/90 px-6 py-3 backdrop-blur">
-        <Link href="/dashboard" className="flex items-center gap-2">
-          <BrandMark size={22} />
-          <span className="font-display text-sm font-extrabold tracking-wide text-chalk">4TH &amp; LONG</span>
-        </Link>
+      {/* Not sticky — only the app-wide header in app/(app)/layout.tsx stays
+          pinned. Stacking two sticky bars needs a guessed pixel offset for
+          the second one's top, which breaks the moment either bar's height
+          changes; this just scrolls away with the page instead, which is
+          fine for a league switcher that isn't needed mid-scroll anyway. */}
+      <header className="flex items-center justify-end gap-4 border-b border-wire bg-board-deep/90 px-6 py-3">
         <div className="flex items-center gap-2">
           {leagues && leagues.length > 1 && (
             <select
