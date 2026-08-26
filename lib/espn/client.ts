@@ -115,6 +115,11 @@ interface EspnRosterEntry {
 interface EspnTeam {
   id: number;
   name: string;
+  // Confirmed against a real mTeam capture — a real image URL even for a
+  // team that never uploaded a custom logo (ESPN assigns one of its own
+  // default_logos SVGs). Always present, not optional in practice, but
+  // typed as such since nothing here has verified it can never be absent.
+  logo?: string;
   roster?: { entries: EspnRosterEntry[] };
   waiverRank?: number;
   // Per-team field, NOT the response's top-level field of the same name —
@@ -465,6 +470,13 @@ export interface EspnTeamRosterDetailed {
   // null only when ESPN omits the field entirely (never observed live) —
   // distinct from settings.acquisitionLimit being null for "no limit".
   transactionCounter: EspnTransactionCounter | null;
+  // This user's own team display info — real ESPN name/logo, not the
+  // league's name (see the header team switcher). Null only if the team
+  // itself wasn't found in the response at all (shouldn't happen for a
+  // real connected team, but this whole function already falls back
+  // gracefully elsewhere when that's true).
+  teamName: string | null;
+  teamLogoUrl: string | null;
 }
 
 // Converts ESPN's -1 "no limit" sentinel to null, confirmed against this
@@ -538,6 +550,8 @@ export async function getEspnTeamRosterDetailed(
       positionContention: {},
       settings,
       transactionCounter: normalizeTransactionCounter(team?.transactionCounter),
+      teamName: team?.name ?? null,
+      teamLogoUrl: team?.logo ?? null,
     };
   }
 
@@ -620,6 +634,8 @@ export async function getEspnTeamRosterDetailed(
     positionContention,
     settings,
     transactionCounter: normalizeTransactionCounter(team.transactionCounter),
+    teamName: team.name ?? null,
+    teamLogoUrl: team.logo ?? null,
   };
 }
 

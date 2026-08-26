@@ -1,9 +1,11 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BrandMark } from "@/components/AuthShell";
 import { AccountMenu } from "@/components/AccountMenu";
 import { InstallExtensionBanner } from "@/components/InstallExtensionBanner";
+import { TeamSwitcher } from "@/components/TeamSwitcher";
 import { IconPlus } from "@/components/icons";
 
 // The one persistent top bar for every signed-in page (/dashboard, /admin,
@@ -34,6 +36,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="font-display text-sm font-extrabold tracking-wide text-chalk">4TH &amp; LONG</span>
         </Link>
         <div className="flex items-center gap-3">
+          <Suspense fallback={null}>
+            <TeamSwitcher />
+          </Suspense>
           <Link
             href="/leagues/connect/espn"
             className="flex items-center gap-1.5 rounded-full border border-wire bg-board-raised/50 px-3 py-1.5 text-xs font-bold text-chalk transition-colors hover:border-wire-strong"

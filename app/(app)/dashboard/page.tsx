@@ -216,6 +216,11 @@ interface LeagueSummary {
   // User-set — only meaningful when waiver_type is "faab" (see
   // lib/autopilot/faabBid.ts). Defaults to "conservative" at the DB level.
   faab_bid_aggressiveness: "conservative" | "aggressive";
+  // Same sync cadence/nullability as the settings fields above — this
+  // user's actual ESPN team (name/logo), not the league's name. Powers the
+  // header team switcher (components/TeamSwitcher.tsx).
+  team_name: string | null;
+  team_logo_url: string | null;
 }
 
 interface AutopilotActivityEntry {
@@ -774,28 +779,19 @@ function DashboardContent() {
           the second one's top, which breaks the moment either bar's height
           changes; this just scrolls away with the page instead, which is
           fine for a league switcher that isn't needed mid-scroll anyway. */}
-      <header className="flex items-center justify-end gap-4 border-b border-wire bg-board-deep/90 px-6 py-3">
-        <div className="flex items-center gap-2">
-          {leagues && leagues.length > 1 && (
-            <select
-              value={activeLeagueId ?? ""}
-              onChange={(e) => router.replace(`/dashboard?leagueId=${e.target.value}`, { scroll: false })}
-              className="rounded-card border border-wire bg-board-raised px-2 py-1.5 text-sm text-chalk"
-            >
-              {leagues.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.league_name} ({l.season})
-                </option>
-              ))}
-            </select>
-          )}
-          {activeLeague && (
-            <span className="rounded-full bg-board-raised px-2.5 py-1.5 text-xs font-medium text-chalk-dim">
-              {activeLeague.platform === "espn" ? "ESPN" : "Sleeper"}
-            </span>
-          )}
-        </div>
-      </header>
+      {/* Switching teams itself now lives in the app-wide header (see
+          components/TeamSwitcher.tsx, next to "+ New team") — this is just
+          a read-only label for whichever one that switcher currently has
+          active, not a second control for the same job. */}
+      {activeLeague && (
+        <header className="flex items-center justify-end gap-2 border-b border-wire bg-board-deep/90 px-6 py-3">
+          <span className="text-sm font-medium text-chalk">{activeLeague.team_name ?? activeLeague.league_name}</span>
+          {activeLeague.team_name && <span className="text-sm text-chalk-dim">· {activeLeague.league_name}</span>}
+          <span className="rounded-full bg-board-raised px-2.5 py-1.5 text-xs font-medium text-chalk-dim">
+            {activeLeague.platform === "espn" ? "ESPN" : "Sleeper"}
+          </span>
+        </header>
+      )}
 
       <div className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-3">
         {/* LEFT SIDEBAR — this league's rules and what Auto-Pilot/the league
