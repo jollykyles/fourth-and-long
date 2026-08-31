@@ -183,14 +183,28 @@ export interface WaiverSuggestion {
   reason: string;
 }
 
-// The "moveToIR" case of the web app's LineupDecision — the only kind
-// surfaced here as a suggestion; "swap"/"fill" already have a free
-// suggestion UI via SuggestionAction/findSuggestion in
-// SyncedRosterPlan.tsx, this would just duplicate it.
+// The "moveToIR" case of the web app's LineupDecision.
 export interface IRSuggestion {
   kind: "moveToIR";
   benchEspnPlayerId: number;
   benchName: string;
+  reason: string;
+}
+
+// The "swap" case of lib/autopilot/lineupDecisions.ts's LineupDecision —
+// Auto-Pilot's real, injury/verdict/bye/projection-aware suggestion for a
+// specific starter. Supersedes findSuggestion in SyncedRosterPlan.tsx
+// (static draft-rank comparison only, blind to injury status) as the
+// primary suggestion source; findSuggestion stays only as a fallback for
+// when the engine has no opinion at all.
+export interface SwapDecision {
+  kind: "swap";
+  starterEspnPlayerId: number;
+  starterName: string;
+  starterLineupSlotId: number;
+  benchEspnPlayerId: number;
+  benchName: string;
+  benchLineupSlotId: number;
   reason: string;
 }
 
@@ -226,13 +240,16 @@ export interface PlayerMatchup {
 export async function fetchSuggestions(leagueId: string): Promise<{
   waiverDecisions: WaiverSuggestion[];
   irDecisions: IRSuggestion[];
+  swapDecisions: SwapDecision[];
   espnRecommendation: EspnRecommendation | null;
   matchups: PlayerMatchup[];
 }> {
   const data = await authedFetch(`/api/leagues/${leagueId}/suggestions`);
+  const decisions = data.lineupDecisions as Array<{ kind: string }>;
   return {
     waiverDecisions: data.waiverDecisions,
-    irDecisions: (data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"),
+    irDecisions: decisions.filter((d): d is IRSuggestion => d.kind === "moveToIR"),
+    swapDecisions: decisions.filter((d): d is SwapDecision => d.kind === "swap"),
     espnRecommendation: data.espnRecommendation,
     matchups: data.matchups ?? [],
   };
