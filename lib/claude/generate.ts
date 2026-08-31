@@ -8,7 +8,7 @@ import {
 } from "@/lib/claude/prompts";
 
 export interface GeneratedRecommendation {
-  verdict: "start" | "sit" | "flex-toss-up";
+  verdict: "start" | "sit" | "flex-toss-up" | "cannot-play";
   reasoningMarkdown: string;
   model: string;
   promptTokens: number;

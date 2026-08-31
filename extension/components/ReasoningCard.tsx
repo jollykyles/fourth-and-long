@@ -1,4 +1,4 @@
-export type Verdict = "start" | "sit" | "flex-toss-up";
+export type Verdict = "start" | "sit" | "flex-toss-up" | "cannot-play";
 
 interface ReasoningCardProps {
   verdict: Verdict | null;
@@ -12,12 +12,14 @@ const VERDICT_COLOR: Record<Verdict, string> = {
   start: "var(--accent-o)",
   sit: "var(--accent-x)",
   "flex-toss-up": "var(--chalk-dim)",
+  "cannot-play": "var(--accent-x)",
 };
 
 const VERDICT_LABEL: Record<Verdict, string> = {
   start: "Start",
   sit: "Sit",
   "flex-toss-up": "Toss-up",
+  "cannot-play": "Can't play",
 };
 
 // The expanded panel under a CloseCallBadge — a small chalkboard card, not a

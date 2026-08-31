@@ -17,7 +17,7 @@ export interface RosterFlagResult {
 }
 
 export interface Recommendation {
-  verdict: "start" | "sit" | "flex-toss-up";
+  verdict: "start" | "sit" | "flex-toss-up" | "cannot-play";
   reasoning_markdown: string;
 }
 

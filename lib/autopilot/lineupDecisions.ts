@@ -70,7 +70,14 @@ export interface DecisionEmptySlot {
 
 export interface WeeklyRecommendation {
   sleeperPlayerId: string;
-  verdict: "start" | "sit" | "flex-toss-up" | null;
+  // "cannot-play" is distinct from "sit" — Claude only uses it when
+  // recentNews makes clear a player is categorically unable to play
+  // (exempt list, suspended, ruled out), not for an ordinary value
+  // judgment. Treated with the same swap urgency as OUT/INJURY_RESERVE
+  // below, since the structured injuryStatus field this engine otherwise
+  // reads often has no clean value for that situation at all — see
+  // lib/claude/prompts.ts's system prompt for the exact guidance.
+  verdict: "start" | "sit" | "flex-toss-up" | "cannot-play" | null;
 }
 
 export interface DraftBoardRank {
@@ -178,7 +185,10 @@ function bestBenchOption(
   const candidates = bench
     .filter((b) => (flexEligible ? b.position !== null && FLEX_ELIGIBLE_POSITIONS.has(b.position) : b.position === position))
     .filter((b) => b.sleeperPlayerId && !claimedEspnPlayerIds.has(b.espnPlayerId))
-    .filter((b) => verdictFor(b.sleeperPlayerId, recommendations) !== "sit")
+    .filter((b) => {
+      const v = verdictFor(b.sleeperPlayerId, recommendations);
+      return v !== "sit" && v !== "cannot-play";
+    })
     .filter((b) => b.injuryStatus === null || !OUT_INJURY_STATUSES.has(b.injuryStatus))
     .filter((b) => !b.onBye)
     .filter((b) => !b.gameLocked)
@@ -243,6 +253,12 @@ export function computeLineupDecisions(
 
     const verdict = verdictFor(starter.sleeperPlayerId, recommendations);
     const isOutInjury = starter.injuryStatus !== null && OUT_INJURY_STATUSES.has(starter.injuryStatus);
+    // "cannot-play" gets the exact same urgency as OUT/INJURY_RESERVE —
+    // Claude only assigns it when news makes clear the player is
+    // categorically unable to play (exempt list, suspended, etc.), which
+    // the structured injuryStatus field frequently has no clean value for
+    // at all. See lib/claude/prompts.ts's system prompt.
+    const cannotPlay = verdict === "cannot-play";
     // A real, week-specific trigger on its own — not just a tiebreaker for
     // which bench player to swap in — independent of verdict/injury. Gated
     // by PROJECTION_SWAP_MARGIN (unlike verdict/injury, which need no
@@ -251,7 +267,7 @@ export function computeLineupDecisions(
       starter.projectedPoints !== null &&
       option.projectedPoints !== null &&
       option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
-    if (!(verdict === "sit" || isOutInjury || starter.onBye || isProjectionUpgrade)) {
+    if (!(verdict === "sit" || cannotPlay || isOutInjury || starter.onBye || isProjectionUpgrade)) {
       // Same comparison the swap trigger above just failed, narrated
       // instead of discarded — this is the actual "why is McCaffrey still
       // in at RB1" case: a real bench alternative exists, but nothing about
@@ -283,15 +299,19 @@ export function computeLineupDecisions(
     const pointsClause =
       option.projectedPoints !== null && starter.projectedPoints !== null
         ? `${option.player.name} projected ${option.projectedPoints.toFixed(1)} pts vs ${starter.name}'s ${starter.projectedPoints.toFixed(1)} pts this week`
-        : `better-ranked bench option available (#${option.rank})`;
+        : option.rank !== null
+          ? `better-ranked bench option available (#${option.rank})`
+          : "bench option available (unranked, but eligible and healthy)";
     const reason =
-      verdict === "sit"
-        ? `Verdict "sit" this week — ${pointsClause}.`
-        : isOutInjury
-          ? `Injury status ${starter.injuryStatus} — ${pointsClause}.`
-          : starter.onBye
-            ? `${starter.name} is on a bye this week — ${pointsClause}.`
-            : `${pointsClause.charAt(0).toUpperCase()}${pointsClause.slice(1)}.`;
+      cannotPlay
+        ? `Can't play this week (per recent news) — ${pointsClause}.`
+        : verdict === "sit"
+          ? `Verdict "sit" this week — ${pointsClause}.`
+          : isOutInjury
+            ? `Injury status ${starter.injuryStatus} — ${pointsClause}.`
+            : starter.onBye
+              ? `${starter.name} is on a bye this week — ${pointsClause}.`
+              : `${pointsClause.charAt(0).toUpperCase()}${pointsClause.slice(1)}.`;
 
     decisions.push({
       kind: "swap",
@@ -322,7 +342,9 @@ export function computeLineupDecisions(
       reason:
         option.projectedPoints !== null
           ? `Empty starter slot — ${option.player.name} projected ${option.projectedPoints.toFixed(1)} pts this week.`
-          : `Empty starter slot, ranked bench option available (#${option.rank}).`,
+          : option.rank !== null
+            ? `Empty starter slot, ranked bench option available (#${option.rank}).`
+            : `Empty starter slot — ${option.player.name} is eligible and healthy.`,
     });
   }
 

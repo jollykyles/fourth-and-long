@@ -168,7 +168,7 @@ export async function computeTeamDecisions(params: {
   ]);
   const recommendations = (recommendationRows ?? []).map((r) => ({
     sleeperPlayerId: r.sleeper_player_id,
-    verdict: r.verdict as "start" | "sit" | "flex-toss-up" | null,
+    verdict: r.verdict as "start" | "sit" | "flex-toss-up" | "cannot-play" | null,
   }));
   const draftBoard = (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
 

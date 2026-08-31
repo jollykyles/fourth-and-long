@@ -1,16 +1,23 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { scorePlayerAmbiguity, type AmbiguityInput } from "@/lib/signals/ambiguity";
-import { getNewsFingerprints } from "@/lib/signals/newsFingerprint";
+import { refreshPlayerNews, getNewsFingerprints } from "@/lib/signals/newsFingerprint";
+import { computeSignalHash } from "@/lib/signals/hash";
 import { generateRecommendation } from "@/lib/claude/generate";
 import { CLAUDE_MODEL } from "@/lib/claude/client";
 import { withRetry } from "@/lib/supabase/withRetry";
 import { mapWithConcurrency } from "@/lib/concurrency";
 
+interface PlayerRow {
+  sleeper_player_id: string;
+  full_name: string | null;
+  position: string | null;
+  nfl_team: string | null;
+  espn_player_id: number | null;
+}
+
 interface SignalRow {
   sleeper_player_id: string;
-  season: string;
-  week: number;
   practice_wed: AmbiguityInput["practiceWed"];
   practice_thu: AmbiguityInput["practiceThu"];
   practice_fri: AmbiguityInput["practiceFri"];
@@ -18,7 +25,6 @@ interface SignalRow {
   snap_pct: number | null;
   snap_pct_prev_avg: number | null;
   signal_hash: string;
-  players: { full_name: string | null; position: string | null; nfl_team: string | null } | null;
 }
 
 const PAGE_SIZE = 1000;
@@ -47,93 +53,115 @@ async function fetchAllPages<T>(
 
 export interface GenerateRecommendationsResult {
   signalRows: number;
-  closeCalls: number;
+  candidatesConsidered: number;
   cacheHits: number;
   generated: number;
   errors: number;
   model: string;
 }
 
-// Batch pass: scores every signal row for this week with the zero-cost
-// ambiguity heuristic, then calls Claude only for players that are both a
-// genuine close call AND missing a recommendation for their current
-// signal_hash (global cache — see the plan's cost-control notes). Extracted
-// out of app/api/recommendations/generate/route.ts so
-// app/api/cron/autopilot-run/route.ts can call it directly rather than
-// self-fetching its own route over HTTP — this project has already been
-// burned once by a domain-redirect misconfiguration (see next.config.ts's
-// redirect history), and a cron calling itself through the public domain
-// would be newly exposed to that exact failure mode for no benefit over a
-// plain function call.
+// Batch pass over EVERY fantasy-relevant player with a resolved ESPN id
+// (lib/players/syncEspnIdentity.ts) — not just whoever's on a paid
+// Auto-Pilot roster, and not gated on the isCloseCall ambiguity heuristic
+// the way this used to be. That combination is exactly what missed a real
+// situation once: a player placed on the commissioner's exempt list
+// (cannot play at all) had a news story about it, but nothing here ever
+// saw it — the player wasn't on any Auto-Pilot roster this ran for, so
+// news was never fetched for him, and the ambiguity heuristic never got
+// the chance to fire on a headline it never received. Extracted out of
+// app/api/recommendations/generate/route.ts so app/api/cron/
+// autopilot-run/route.ts (and now app/api/cron/refresh-player-
+// intelligence/route.ts) can call it directly rather than self-fetching
+// its own route over HTTP — this project has already been burned once by
+// a domain-redirect misconfiguration (see next.config.ts's redirect
+// history), and a cron calling itself through the public domain would be
+// newly exposed to that exact failure mode for no benefit over a plain
+// function call.
 //
 // Deliberately doesn't run findRosterTimeshares here — that check needs a
 // specific roster's players (which flex-eligible players are together on
 // one team), which doesn't exist at this global, roster-agnostic pass. It
 // belongs at dashboard render time instead, applied to one user's roster.
-// No cap existed anywhere in this codebase before news became a trigger
-// here — confirmed by grep, not assumed. Real news breaks far more often
-// per player per week than a snap-share swing does, so this loop needed
-// both parallelization and a hard ceiling once it started firing more
-// often. A close call that misses the cap this run just waits one more day
-// — verdictFor (lineupDecisions.ts) returns null for it and the decision
-// engine falls through to injury/bye/projection triggers instead, a soft
-// degradation, not a broken invariant, which is what makes a tight cap
-// safe to ship without real production timing data yet.
-const NEW_CALL_CAP = 25;
-const CLAUDE_CONCURRENCY = 6;
+//
+// Cost control is the SAME mechanism it always was — the (sleeper_player_id,
+// season, week, signal_hash, news_fingerprint) cache on the recommendations
+// table means Claude only gets called for a player whose signals or news
+// actually changed since the last time this ran, regardless of how many
+// players are in the candidate pool. NEW_CALL_CAP is a safety ceiling
+// against a genuine worst-case spike (Week 1, a mass-injury Sunday), not
+// the everyday throttle the old, much smaller close-call-only pool relied
+// on — a player who misses the cap this run just waits for the next one;
+// verdictFor (lineupDecisions.ts) returns null for it and the decision
+// engine falls through to injury/bye/projection triggers instead, the same
+// soft degradation as before.
+const NEW_CALL_CAP = 200;
+const CLAUDE_CONCURRENCY = 10;
 
 export async function generateWeeklyRecommendations(params: {
   season: string;
   week: number;
   seasonType?: string;
-  // sleeper_player_id -> espn_player_id, for whichever players this run's
-  // caller already resolved (Auto-Pilot-managed rosters — see
-  // app/api/cron/autopilot-run/route.ts's refreshNewsForManagedRosters).
-  // Missing/empty for any other caller (e.g. a manual/test invocation) —
-  // those candidates just get no news signal this run, not an error. This
-  // is the transitional bridge lib/signals/newsFingerprint.ts's own
-  // comment describes — news itself stays ESPN-id-native throughout.
-  newsPlayerMap?: Map<string, number>;
 }): Promise<GenerateRecommendationsResult> {
   const seasonType = params.seasonType ?? "REG";
-  const newsPlayerMap = params.newsPlayerMap ?? new Map<string, number>();
   const admin = createAdminClient();
+
+  const players = await fetchAllPages<PlayerRow>((offset) =>
+    admin
+      .from("players")
+      .select("sleeper_player_id, full_name, position, nfl_team, espn_player_id")
+      .not("espn_player_id", "is", null)
+      .in("position", [...FANTASY_RELEVANT_POSITIONS])
+      .range(offset, offset + PAGE_SIZE - 1)
+  );
+
+  // Refresh news for the WHOLE candidate pool, not a caller-supplied
+  // roster-scoped subset — this is the actual fix for the gap above.
+  const espnPlayerIds = players.map((p) => p.espn_player_id).filter((id): id is number => id !== null);
+  await refreshPlayerNews(espnPlayerIds);
+  const newsFingerprints = await getNewsFingerprints(espnPlayerIds);
 
   const signalRows = await fetchAllPages<SignalRow>((offset) =>
     admin
       .from("player_weekly_signals")
-      .select("*, players(full_name, position, nfl_team)")
+      .select("sleeper_player_id, practice_wed, practice_thu, practice_fri, game_status, snap_pct, snap_pct_prev_avg, signal_hash")
       .eq("season", params.season)
       .eq("season_type", seasonType)
       .eq("week", params.week)
       .range(offset, offset + PAGE_SIZE - 1)
   );
+  const signalsByPlayer = new Map(signalRows.map((r) => [r.sleeper_player_id, r]));
 
-  const newsFingerprints = await getNewsFingerprints([...newsPlayerMap.values()]);
-
-  const candidates = signalRows
-    .filter((row) => FANTASY_RELEVANT_POSITIONS.has(row.players?.position ?? ""))
-    .map((row) => {
-      const espnPlayerId = newsPlayerMap.get(row.sleeper_player_id);
-      const news = espnPlayerId !== undefined ? newsFingerprints.get(espnPlayerId) : undefined;
-      return {
-        row,
-        newsFingerprint: news?.fingerprint ?? null,
-        recentNews: news ? `${news.headline}${news.story ? ` ${news.story}` : ""}` : null,
-        ambiguity: scorePlayerAmbiguity({
-          playerId: row.sleeper_player_id,
-          position: row.players?.position ?? "",
-          practiceWed: row.practice_wed,
-          practiceThu: row.practice_thu,
-          practiceFri: row.practice_fri,
-          gameStatus: row.game_status,
-          snapPct: row.snap_pct,
-          snapPctPrevAvg: row.snap_pct_prev_avg,
-          recentNewsHeadline: news?.headline ?? null,
-        }),
-      };
-    })
-    .filter((c) => c.ambiguity.isCloseCall);
+  // A player with no Sportradar injury-report presence at all (the common
+  // case — most players are never on it) gets no player_weekly_signals
+  // row, not a blocker to grading them: falls back to an all-null signal
+  // snapshot, which still hashes to a stable, cacheable value (see
+  // computeSignalHash) — news alone can still change their fingerprint and
+  // trigger a fresh look even with zero injury-report signal.
+  const candidates = players.map((p) => {
+    const signal = signalsByPlayer.get(p.sleeper_player_id) ?? null;
+    const news = p.espn_player_id !== null ? newsFingerprints.get(p.espn_player_id) : undefined;
+    const signalHash =
+      signal?.signal_hash ??
+      computeSignalHash({ practiceWed: null, practiceThu: null, practiceFri: null, gameStatus: null, snapPct: null, snapPctPrevAvg: null });
+    return {
+      player: p,
+      signal,
+      signalHash,
+      newsFingerprint: news?.fingerprint ?? null,
+      recentNews: news ? `${news.headline}${news.story ? ` ${news.story}` : ""}` : null,
+      ambiguity: scorePlayerAmbiguity({
+        playerId: p.sleeper_player_id,
+        position: p.position ?? "",
+        practiceWed: signal?.practice_wed ?? null,
+        practiceThu: signal?.practice_thu ?? null,
+        practiceFri: signal?.practice_fri ?? null,
+        gameStatus: signal?.game_status ?? null,
+        snapPct: signal?.snap_pct ?? null,
+        snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
+        recentNewsHeadline: news?.headline ?? null,
+      }),
+    };
+  });
 
   const existingRecs = await fetchAllPages<{ sleeper_player_id: string; signal_hash: string; news_fingerprint: string | null }>(
     (offset) =>
@@ -154,38 +182,38 @@ export async function generateWeeklyRecommendations(params: {
   );
 
   const toGenerate = candidates.filter(
-    (c) => !alreadyGenerated.has(`${c.row.sleeper_player_id}|${c.row.signal_hash}|${c.newsFingerprint ?? ""}`)
+    (c) => !alreadyGenerated.has(`${c.player.sleeper_player_id}|${c.signalHash}|${c.newsFingerprint ?? ""}`)
   );
   const bounded = toGenerate.slice(0, NEW_CALL_CAP);
 
   let generated = 0;
   let errors = 0;
-  await mapWithConcurrency(bounded, CLAUDE_CONCURRENCY, async ({ row, ambiguity, newsFingerprint, recentNews }) => {
+  await mapWithConcurrency(bounded, CLAUDE_CONCURRENCY, async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews }) => {
     try {
       const result = await generateRecommendation({
-        playerName: row.players?.full_name ?? row.sleeper_player_id,
-        position: row.players?.position ?? "",
-        team: row.players?.nfl_team ?? null,
+        playerName: player.full_name ?? player.sleeper_player_id,
+        position: player.position ?? "",
+        team: player.nfl_team ?? null,
         season: params.season,
         week: params.week,
-        practiceWed: row.practice_wed,
-        practiceThu: row.practice_thu,
-        practiceFri: row.practice_fri,
-        gameStatus: row.game_status,
-        snapPct: row.snap_pct,
-        snapPctPrevAvg: row.snap_pct_prev_avg,
+        practiceWed: signal?.practice_wed ?? null,
+        practiceThu: signal?.practice_thu ?? null,
+        practiceFri: signal?.practice_fri ?? null,
+        gameStatus: signal?.game_status ?? null,
+        snapPct: signal?.snap_pct ?? null,
+        snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
         ambiguityReasons: ambiguity.reasons,
         recentNews,
       });
 
       const { error: insertErr } = await admin.from("recommendations").insert({
-        sleeper_player_id: row.sleeper_player_id,
+        sleeper_player_id: player.sleeper_player_id,
         season: params.season,
         season_type: seasonType,
         week: params.week,
-        signal_hash: row.signal_hash,
+        signal_hash: signalHash,
         news_fingerprint: newsFingerprint,
-        is_close_call: true,
+        is_close_call: ambiguity.isCloseCall,
         verdict: result.verdict,
         reasoning_markdown: result.reasoningMarkdown,
         model: result.model,
@@ -195,7 +223,7 @@ export async function generateWeeklyRecommendations(params: {
       if (insertErr) throw new Error(insertErr.message);
       generated += 1;
     } catch (err) {
-      console.error("recommendation generation failed for", row.sleeper_player_id, err);
+      console.error("recommendation generation failed for", player.sleeper_player_id, err);
       errors += 1;
     }
   });
@@ -205,12 +233,12 @@ export async function generateWeeklyRecommendations(params: {
   // "tune from real data, not guesses" (ambiguity.ts's own stated
   // discipline) actually looks like going forward.
   console.log(
-    `generateWeeklyRecommendations: ${candidates.length} close calls, ${toGenerate.length} needing generation, ${bounded.length} processed (cap ${NEW_CALL_CAP})`
+    `generateWeeklyRecommendations: ${candidates.length} candidates, ${toGenerate.length} needing generation, ${bounded.length} processed (cap ${NEW_CALL_CAP})`
   );
 
   return {
     signalRows: signalRows.length,
-    closeCalls: candidates.length,
+    candidatesConsidered: candidates.length,
     cacheHits: candidates.length - toGenerate.length,
     generated,
     errors,
