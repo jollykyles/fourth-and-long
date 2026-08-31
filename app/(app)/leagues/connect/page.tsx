@@ -3,7 +3,7 @@ import { IconArrowRight } from "@/components/icons";
 
 const PLATFORMS = [
   { href: "/leagues/connect/sleeper", name: "Sleeper", body: "Just needs your league ID — no login required." },
-  { href: "/leagues/connect/espn", name: "ESPN", body: "Needs two values from your browser session (no official login for apps)." },
+  { href: "/leagues/connect/espn", name: "ESPN", body: "Connected automatically via the 4th & Long extension." },
 ];
 
 export default function ChoosePlatformPage() {
