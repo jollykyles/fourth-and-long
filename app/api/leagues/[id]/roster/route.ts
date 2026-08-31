@@ -13,6 +13,7 @@ import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
 import { getEspnPositionAgainstOpponent } from "@/lib/espn/positionAgainstOpponent";
 import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn/matchupContext";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 import { syncLeagueSettingsIfStale } from "@/lib/espn/syncLeagueSettings";
 
@@ -180,10 +181,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       // strips those, but only for candidates that actually got fetched,
       // and an exact-name prefilter fetched zero for them.
       const teams = [...new Set(rosterPlayers.map((p) => p.team).filter((t): t is string => !!t))];
-      const { data: candidates } = await admin
-        .from("players")
-        .select("sleeper_player_id, full_name, nfl_team")
-        .in("nfl_team", teams.length > 0 ? teams : [""]);
+      const candidates = await fetchPlayersByTeams(admin, teams);
       const nameTeamIndex = buildNameTeamIndex(
         Object.fromEntries(
           (candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
