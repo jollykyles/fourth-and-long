@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { computeCloseCallFlags } from "@/lib/signals/closeCallFlags";
 
 interface RequestPlayer {
@@ -61,14 +62,9 @@ export async function POST(req: Request) {
     // and cheap, and it lets lookupByNameTeam's real normalization run
     // against the correct candidate pool.
     const teams = [...new Set(needsMatching.map((p) => p.team).filter((t): t is string => !!t))];
-    const { data: candidates } = await admin
-      .from("players")
-      .select("sleeper_player_id, full_name, nfl_team")
-      .in("nfl_team", teams.length > 0 ? teams : [""]);
+    const candidates = await fetchPlayersByTeams(admin, teams);
     const index = buildNameTeamIndex(
-      Object.fromEntries(
-        (candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }])
-      )
+      Object.fromEntries(candidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
     );
     for (const p of needsMatching) {
       // Same D/ST special case as the web dashboard's roster route — ESPN's

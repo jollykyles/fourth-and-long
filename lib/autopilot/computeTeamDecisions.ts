@@ -8,6 +8,7 @@ import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
 import { getEspnPositionAgainstOpponent } from "@/lib/espn/positionAgainstOpponent";
 import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn/matchupContext";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision, type LineupHold } from "@/lib/autopilot/lineupDecisions";
 import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision } from "@/lib/autopilot/waiverDecisions";
 
@@ -116,14 +117,13 @@ export async function computeTeamDecisions(params: {
   // silently drops any player whose ESPN fullName carries a suffix our
   // cache doesn't ("Kenneth Walker III" vs "Kenneth Walker"), confirmed
   // via a real repro. normalizeName (inside lookupByNameTeam) already
-  // strips those, but only for candidates that actually got fetched.
+  // strips those, but only for candidates that actually got fetched — see
+  // fetchPlayersByTeams's own comment on the pagination bug that used to
+  // drop candidates a different way entirely.
   const teams = [...new Set(detailed.players.map((p) => p.team).filter((t): t is string => !!t))];
-  const { data: candidates } = await admin
-    .from("players")
-    .select("sleeper_player_id, full_name, nfl_team")
-    .in("nfl_team", teams.length > 0 ? teams : [""]);
+  const candidates = await fetchPlayersByTeams(admin, teams);
   const nameTeamIndex = buildNameTeamIndex(
-    Object.fromEntries((candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
+    Object.fromEntries(candidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );
   // Computed once per player and reused for both roster (feeds the decision
   // engines) and matchups (feeds the free suggestions API/UI) — the two
@@ -190,12 +190,9 @@ export async function computeTeamDecisions(params: {
     freeAgentTeams.push(...freeAgents.map((fa) => fa.team).filter((t): t is string => !!t));
   }
   // Same team-filter fix as the roster match above — see its comment.
-  const { data: freeAgentCandidates } = await admin
-    .from("players")
-    .select("sleeper_player_id, full_name, nfl_team")
-    .in("nfl_team", freeAgentTeams.length > 0 ? [...new Set(freeAgentTeams)] : [""]);
+  const freeAgentCandidates = await fetchPlayersByTeams(admin, [...new Set(freeAgentTeams)]);
   const freeAgentNameTeamIndex = buildNameTeamIndex(
-    Object.fromEntries((freeAgentCandidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
+    Object.fromEntries(freeAgentCandidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );
   for (const [label, freeAgents] of rawFreeAgentsByPosition) {
     freeAgentsByPosition.set(

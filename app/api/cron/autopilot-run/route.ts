@@ -10,6 +10,7 @@ import { refreshWeeklySignals } from "@/lib/signals/refresh";
 import { generateWeeklyRecommendations } from "@/lib/recommendations/generate";
 import { refreshPlayerNews } from "@/lib/signals/newsFingerprint";
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
+import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { mapWithConcurrency } from "@/lib/concurrency";
 
 // Vercel's default function timeout (10s on Hobby) is well under what this
@@ -71,12 +72,9 @@ async function refreshNewsForManagedRosters(
   // Same name+team matching lib/autopilot/computeTeamDecisions.ts already
   // does per-league — reused here, not reimplemented.
   const teams = [...new Set(allPlayers.map((p) => p.team).filter((t): t is string => !!t))];
-  const { data: candidates } = await admin
-    .from("players")
-    .select("sleeper_player_id, full_name, nfl_team")
-    .in("nfl_team", teams.length > 0 ? teams : [""]);
+  const candidates = await fetchPlayersByTeams(admin, teams);
   const nameTeamIndex = buildNameTeamIndex(
-    Object.fromEntries((candidates ?? []).map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
+    Object.fromEntries(candidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
   );
   for (const p of allPlayers) {
     const sleeperPlayerId =
