@@ -145,13 +145,20 @@ export async function fetchLeagueRoster(leagueId: string): Promise<{
 // typed in anywhere. Signed-in only, not subscription-gated — connecting is
 // free (see that route's comment for why); the paid part is automated
 // execution using these credentials, gated separately once it exists.
-export async function enableEspnAutopilot(params: {
+// autopilotEnabled defaults to true server-side when omitted (see that
+// route) — kept optional here rather than required at every call site,
+// since the vast majority of real calls (app/(app)/extension/
+// autopilot-connect's consent flow) do want it on, and the plain "just
+// connect this team" flow (ConnectTeamPrompt.tsx) is the one exception
+// that explicitly passes false.
+export async function connectEspnTeam(params: {
   leagueId: string;
   teamId: number;
   season: string;
   leagueName: string;
   espnS2: string;
   swid: string;
+  autopilotEnabled?: boolean;
 }): Promise<{ id: string }> {
   return authedFetch("/api/extension/espn-autopilot-connect", {
     method: "POST",

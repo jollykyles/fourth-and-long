@@ -17,6 +17,15 @@ export type BackgroundRequest =
   | { type: "backend:recommendation"; sleeperPlayerId: string; season: string; seasonType: string; week: number }
   | { type: "backend:myLeagues" }
   | { type: "backend:autopilotStatus" }
+  // Reads espn_s2/SWID via chrome.cookies (background-only, see
+  // background.ts's connectEspnTeam) — the plain "connect this team, free"
+  // flow, distinct from the externally_connectable
+  // fourth-and-long:autopilot-enable message that
+  // app/(app)/extension/autopilot-connect sends: this one fires entirely
+  // from inside the extension (ConnectTeamPrompt.tsx), no new tab, no
+  // Auto-Pilot consent screen, since it isn't turning anything on that
+  // acts autonomously — just recording that these credentials exist.
+  | { type: "backend:connectTeam"; leagueId: string; teamId: number; season: string; leagueName: string }
   | { type: "backend:leagueRoster"; leagueId: string }
   | { type: "backend:draftBoard"; season: string }
   | { type: "backend:suggestions"; leagueId: string }
