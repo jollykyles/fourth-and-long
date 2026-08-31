@@ -54,6 +54,20 @@ describe("computeLineupDecisions — swap trigger", () => {
     expect(decisions[0]).toMatchObject({ kind: "swap", starterEspnPlayerId: starter.espnPlayerId, benchEspnPlayerId: bench.espnPlayerId });
   });
 
+  it("swaps a starter with a 'cannot-play' verdict, same urgency as OUT/IR", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
+    const { decisions } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "cannot-play" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 5 }]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "swap", starterEspnPlayerId: starter.espnPlayerId, benchEspnPlayerId: bench.espnPlayerId });
+    expect((decisions[0] as { reason: string }).reason).toMatch(/can't play/i);
+  });
+
   it("swaps an OUT starter", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
     const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
@@ -112,6 +126,18 @@ describe("computeLineupDecisions — bench candidate exclusions", () => {
       [starter, badBench],
       [],
       [{ sleeperPlayerId: "bad", verdict: "sit" }],
+      []
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("never offers a bench player with a 'cannot-play' verdict as the replacement", () => {
+    const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
+    const badBench = player({ isStarter: false, position: "RB", sleeperPlayerId: "bad", projectedPoints: 20 });
+    const { decisions } = computeLineupDecisions(
+      [starter, badBench],
+      [],
+      [{ sleeperPlayerId: "bad", verdict: "cannot-play" }],
       []
     );
     expect(decisions).toEqual([]);

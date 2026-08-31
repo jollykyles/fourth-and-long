@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPlayerNews } from "@/lib/espn/news";
+import { mapWithConcurrency } from "@/lib/concurrency";
 
 // Fully ESPN-id-native — no sleeper_player_id anywhere in this file. See
 // supabase/migrations/0018_player_news_events.sql's own comment for why:
@@ -19,6 +20,16 @@ const RECENCY_WINDOW_DAYS = 4;
 // specific, dated update that should drive a verdict change.
 const RELEVANT_NEWS_TYPE = "Rotowire";
 
+// Confirmed via a real request: ESPN's news endpoint rejects a query
+// string carrying too many playerId params outright (400) — 150 ids
+// failed, 100 succeeded, in a real test. Chunked well under that
+// confirmed-working size rather than assuming the true ceiling sits
+// exactly at 100; this was never exercised past a handful of ids before
+// news fetching widened from "one roster" to "every fantasy-relevant
+// player" (see lib/recommendations/generate.ts).
+const NEWS_BATCH_SIZE = 75;
+const NEWS_BATCH_CONCURRENCY = 4;
+
 // Confirmed live: a single real injury event produced three separate
 // Rotowire items within ~90 minutes as the story developed. Only the most
 // recent one per player is kept — concatenating all of them would read as
@@ -27,7 +38,12 @@ export async function refreshPlayerNews(espnPlayerIds: number[]): Promise<void> 
   const uniqueIds = [...new Set(espnPlayerIds)];
   if (uniqueIds.length === 0) return;
 
-  const items = await getPlayerNews(uniqueIds);
+  const batches: number[][] = [];
+  for (let i = 0; i < uniqueIds.length; i += NEWS_BATCH_SIZE) {
+    batches.push(uniqueIds.slice(i, i + NEWS_BATCH_SIZE));
+  }
+  const batchResults = await mapWithConcurrency(batches, NEWS_BATCH_CONCURRENCY, (batch) => getPlayerNews(batch));
+  const items = batchResults.flat();
   const cutoff = Date.now() - RECENCY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
   const mostRecentByPlayer = new Map<number, (typeof items)[number]>();

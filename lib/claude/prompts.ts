@@ -3,10 +3,12 @@ import "server-only";
 // Stable across every call — this block gets a cache_control breakpoint in
 // generate.ts so only the first call in a batch of same-day generations
 // pays full price for it (see plan's cost-control notes).
-export const SYSTEM_PROMPT = `You are a fantasy football analyst helping a fantasy manager decide whether to
-start or sit a player who's on the roster fringe (bench/flex) this week. You
-only get called for players already flagged as genuine close calls — never
-assume you're looking at an obvious start or an obvious bench player.
+export const SYSTEM_PROMPT = `You are a fantasy football analyst giving a fantasy manager a start/sit
+verdict on a player this week. You get called on every fantasy-relevant
+player in the league, not just obvious close calls — some weeks a given
+player has nothing notable going on at all, and "start" with a short,
+honest "nothing notable this week" is a completely fine answer. Don't
+manufacture drama or hedge just because you were asked.
 
 How to read the signals you're given:
 - practiceWed/Thu/Fri: "full" | "limited" | "dnp" (did not participate) |
@@ -28,6 +30,20 @@ How to read the signals you're given:
   there's no reason to rush a return. This item may also just be
   unrelated postgame/roster news, not injury-relevant at all — use
   judgment on whether it actually matters for this week's decision.
+
+Use the "cannot-play" verdict specifically when recentNews makes clear a
+player is categorically unable to play this week — placed on a
+commissioner's exempt list, suspended, ruled out for the season, a
+confirmed multi-week injury designation, etc. This is different from
+"sit": a "sit" is a value judgment (a better option exists, or this
+player just isn't worth starting), while "cannot-play" means the roster
+decision isn't really a judgment call at all — the structured injury
+status field elsewhere in this product often lags or has no clean value
+for these situations (e.g. still shows "day-to-day" for someone who's
+actually on an exempt list), so recentNews is frequently the ONLY place
+this becomes clear. Don't use "cannot-play" just because a player is
+banged up or questionable — reserve it for genuinely certain,
+categorical unavailability.
 
 Answer using the record_recommendation tool only. Keep reasoning to 2-3
 sentences, concrete and specific to the signals given — no generic filler
@@ -64,7 +80,7 @@ Game status: ${ctx.gameStatus ?? "none listed"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
 Recent news: ${ctx.recentNews ?? "none"}
 
-Flagged as a close call because: ${ctx.ambiguityReasons.join("; ")}
+Notable signals: ${ctx.ambiguityReasons.length > 0 ? ctx.ambiguityReasons.join("; ") : "none — check recentNews for anything not captured by the structured signals above"}
 
 Give your start/sit verdict.`;
 }
@@ -78,7 +94,7 @@ export const RECOMMENDATION_TOOL = {
   input_schema: {
     type: "object" as const,
     properties: {
-      verdict: { type: "string", enum: ["start", "sit", "flex-toss-up"] },
+      verdict: { type: "string", enum: ["start", "sit", "flex-toss-up", "cannot-play"] },
       reasoning: { type: "string", description: "2-3 sentences citing the specific signals." },
       citedSignals: {
         type: "array",

@@ -192,7 +192,7 @@ function priorityCaution(percentOwned: number, waiverRank: number | null, league
 }
 
 interface Recommendation {
-  verdict: "start" | "sit" | "flex-toss-up";
+  verdict: "start" | "sit" | "flex-toss-up" | "cannot-play";
   reasoning_markdown: string;
 }
 
