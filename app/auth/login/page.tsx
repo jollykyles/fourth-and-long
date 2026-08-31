@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { AuthShell, authButtonClass, authInputClass } from "@/components/AuthShell";
 import { IconSpinner } from "@/components/icons";
 import { safeNextPath } from "@/lib/auth/nextParam";
+import { Turnstile, TURNSTILE_SITE_KEY, type TurnstileHandle } from "@/components/Turnstile";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -14,6 +15,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const turnstileRef = useRef<TurnstileHandle>(null);
   // Read from window.location directly (rather than useSearchParams) so
   // this page can stay statically rendered — no Suspense boundary needed.
   const [next, setNext] = useState<string | null>(null);
@@ -27,7 +30,13 @@ export default function LoginPage() {
     setErrorMessage("");
 
     const supabase = createClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+      options: { captchaToken: captchaToken ?? undefined },
+    });
+    turnstileRef.current?.reset();
+    setCaptchaToken(null);
 
     if (error) {
       setStatus("error");
@@ -71,8 +80,13 @@ export default function LoginPage() {
           placeholder="Password"
           className={authInputClass()}
         />
+        <Turnstile ref={turnstileRef} onToken={setCaptchaToken} />
         {status === "error" && <p className="text-sm text-accent-x">{errorMessage}</p>}
-        <button type="submit" disabled={status === "loading"} className={`${authButtonClass()} flex items-center justify-center gap-2`}>
+        <button
+          type="submit"
+          disabled={status === "loading" || (!!TURNSTILE_SITE_KEY && !captchaToken)}
+          className={`${authButtonClass()} flex items-center justify-center gap-2`}
+        >
           {status === "loading" && <IconSpinner size={14} />}
           {status === "loading" ? "Logging in…" : "Log in"}
         </button>

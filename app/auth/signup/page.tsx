@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { AuthShell, authButtonClass, authInputClass } from "@/components/AuthShell";
 import { IconCheckCircle, IconLock, IconSpinner } from "@/components/icons";
 import { safeNextPath } from "@/lib/auth/nextParam";
+import { Turnstile, TURNSTILE_SITE_KEY, type TurnstileHandle } from "@/components/Turnstile";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "sent" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const turnstileRef = useRef<TurnstileHandle>(null);
   // null while checking — the form stays hidden rather than briefly
   // flashing open, since the whole point is not letting a signup attempt
   // slip through during that gap.
@@ -40,8 +43,10 @@ export default function SignupPage() {
     const { error } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: callbackUrl.toString() },
+      options: { emailRedirectTo: callbackUrl.toString(), captchaToken: captchaToken ?? undefined },
     });
+    turnstileRef.current?.reset();
+    setCaptchaToken(null);
 
     if (error) {
       setStatus("error");
@@ -128,8 +133,13 @@ export default function SignupPage() {
           placeholder="Password (8+ characters)"
           className={authInputClass()}
         />
+        <Turnstile ref={turnstileRef} onToken={setCaptchaToken} />
         {status === "error" && <p className="text-sm text-accent-x">{errorMessage}</p>}
-        <button type="submit" disabled={status === "loading"} className={`${authButtonClass()} flex items-center justify-center gap-2`}>
+        <button
+          type="submit"
+          disabled={status === "loading" || (!!TURNSTILE_SITE_KEY && !captchaToken)}
+          className={`${authButtonClass()} flex items-center justify-center gap-2`}
+        >
           {status === "loading" && <IconSpinner size={14} />}
           {status === "loading" ? "Creating…" : "Create account"}
         </button>
