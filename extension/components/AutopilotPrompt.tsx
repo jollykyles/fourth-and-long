@@ -40,10 +40,16 @@ export function AutopilotPrompt({ leagueId, teamId, teamName, leagueName, season
   const key = promptKey(leagueId, teamId);
   if (dismissed.includes(key)) return null;
 
-  const alreadyConnected = myLeagues.some(
-    (l) => l.platform === "espn" && l.espn_league_id === leagueId && l.espn_team_id === teamId && l.autopilot_enabled
+  // Only ever the "upsell an already-connected team to Auto-Pilot" prompt —
+  // a team with no row at all yet is ConnectTeamPrompt.tsx's job (the free,
+  // frictionless first connect), not this one's. Checking merely
+  // `!autopilot_enabled` used to conflate those two cases, since both a
+  // missing row and a plain-connected row read as "not enabled", causing
+  // this and ConnectTeamPrompt to render simultaneously for a brand-new team.
+  const connectedLeague = myLeagues.find(
+    (l) => l.platform === "espn" && l.espn_league_id === leagueId && l.espn_team_id === teamId
   );
-  if (alreadyConnected) return null;
+  if (!connectedLeague || connectedLeague.autopilot_enabled) return null;
 
   function dismiss() {
     const next = [...(dismissed ?? []), key];

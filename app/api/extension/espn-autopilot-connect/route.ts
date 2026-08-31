@@ -10,19 +10,26 @@ interface ConnectBody {
   leagueName?: string;
   espnS2?: string;
   swid?: string;
+  // Optional, defaults true — see the two real callers below.
+  autopilotEnabled?: boolean;
 }
 
 // Extension-only: espn_s2/SWID arrive already captured via chrome.cookies
-// (see extension/entrypoints/background.ts), not typed in by the user —
-// reachable only after app/(app)/extension/autopilot-connect has shown the
-// specific consent disclosure and the user accepted it.
+// (see extension/entrypoints/background.ts's connectEspnTeam), not typed
+// in by the user. Two real callers hit this:
+//   1. app/(app)/extension/autopilot-connect (externally_connectable
+//      fourth-and-long:autopilot-enable message) — shown the specific
+//      Auto-Pilot consent disclosure first, omits autopilotEnabled
+//      (defaults true).
+//   2. ConnectTeamPrompt.tsx (internal backend:connectTeam message) — the
+//      plain "connect this team, free" first-run flow, no Auto-Pilot
+//      disclosure involved, passes autopilotEnabled: false explicitly.
 //
 // Signed-in only, deliberately not subscription-gated: connecting a team is
 // free for anyone with a Fourth & Long account — it's the actual automated
 // *execution* that's the paid Auto-Pilot tier, checked separately (via
 // lib/subscriptions/hasActiveAutopilot.ts) at the point something is about
-// to act on these credentials, once that execution engine exists. Until
-// then this just means "credentials are on file," nothing runs on them yet.
+// to act on these credentials.
 //
 // Deliberately separate from POST /api/leagues (the existing manual-paste
 // connect flow) rather than reusing it — this one's credentials arrive
@@ -46,7 +53,7 @@ export async function POST(req: Request) {
   }
 
   const admin = createAdminClient();
-  const row = {
+  const row: Record<string, unknown> = {
     user_id: authed.userId,
     platform: "espn" as const,
     league_name: body.leagueName,
@@ -55,7 +62,6 @@ export async function POST(req: Request) {
     espn_team_id: body.teamId,
     espn_s2_encrypted: encryptSecret(body.espnS2),
     espn_swid_encrypted: encryptSecret(body.swid),
-    autopilot_enabled: true,
   };
 
   // Bearer auth has no cookie session for RLS to key off (see
@@ -71,6 +77,17 @@ export async function POST(req: Request) {
     .eq("espn_league_id", body.leagueId)
     .eq("espn_team_id", body.teamId)
     .maybeSingle();
+
+  // Never silently downgrade an already-autopilot-enabled team back to
+  // off just because the plain "connect this team" flow's default
+  // (autopilotEnabled: false) happened to fire again for it — that flow
+  // is only ever supposed to run for a team with no row yet at all (see
+  // ConnectTeamPrompt.tsx's own gate), so this is a defensive backstop,
+  // not the expected path. A brand-new row, or an explicit true, always
+  // sets the field normally.
+  if (!existing || body.autopilotEnabled !== false) {
+    row.autopilot_enabled = body.autopilotEnabled ?? true;
+  }
 
   const result = existing
     ? await admin.from("leagues").update(row).eq("id", existing.id).select("id").single()

@@ -6,6 +6,7 @@ import { DraftPlanSection } from "@/components/sidebar/DraftPlanSection";
 import { DraftBoardSection } from "@/components/sidebar/DraftBoardSection";
 import { InsightsSection } from "@/components/sidebar/InsightsSection";
 import { AutopilotPrompt } from "@/components/AutopilotPrompt";
+import { ConnectTeamPrompt } from "@/components/ConnectTeamPrompt";
 import { ExtensionAccountMenu } from "@/components/ExtensionAccountMenu";
 import { IconClose } from "@/components/icons";
 import { authStorage, type StoredAuth } from "@/lib/authStorage";
@@ -72,13 +73,27 @@ export function Sidebar() {
   return (
     <>
       {auth && leagueId && teamId && roster.players !== null && !roster.viewingOtherTeam && (
-        <AutopilotPrompt
-          leagueId={leagueId}
-          teamId={teamId}
-          teamName={roster.teamName}
-          leagueName={roster.leagueName}
-          season={SEASON}
-        />
+        <>
+          {/* Self-gated on "not connected at all yet" vs. AutopilotPrompt's
+              "connected but not Auto-Pilot" — see each component's own
+              condition. Never both at once: connecting reloads the page,
+              so by the time AutopilotPrompt's condition could become true,
+              this one has already re-evaluated to false. */}
+          <ConnectTeamPrompt
+            leagueId={leagueId}
+            teamId={teamId}
+            teamName={roster.teamName}
+            leagueName={roster.leagueName}
+            season={SEASON}
+          />
+          <AutopilotPrompt
+            leagueId={leagueId}
+            teamId={teamId}
+            teamName={roster.teamName}
+            leagueName={roster.leagueName}
+            season={SEASON}
+          />
+        </>
       )}
 
       <button

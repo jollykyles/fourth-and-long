@@ -14,7 +14,7 @@ import {
   fetchDraftInsights,
   fetchDraftPlan,
   assignDraftPlanSlot,
-  enableEspnAutopilot,
+  connectEspnTeam,
   fetchAutopilotStatus,
   logAuditEvent,
 } from "@/lib/backendApi";
@@ -59,6 +59,13 @@ function isAutopilotEnableMessage(msg: unknown): msg is AutopilotEnableMessage {
   );
 }
 
+interface ConnectTeamParams {
+  leagueId: string;
+  teamId: number;
+  season: string;
+  leagueName: string;
+}
+
 // The only place in this codebase that ever reads espn_s2/SWID — every
 // other ESPN interaction (reads via espn-interceptor.content.ts, writes via
 // its MAIN-world fetch) deliberately never touches these cookies at all,
@@ -66,9 +73,13 @@ function isAutopilotEnableMessage(msg: unknown): msg is AutopilotEnableMessage {
 // is a background-only, privileged API (not reachable from a content script
 // or MAIN-world page code) requiring the "cookies" permission — see
 // wxt.config.ts for why that specific permission is safe here: it only ever
-// fires from this one handler, itself only reachable after the consent page
-// has shown the user exactly what this does.
-async function handleAutopilotEnable(message: AutopilotEnableMessage): Promise<{ success: boolean; error?: string }> {
+// fires from the two thin wrappers below, each reachable only after its own
+// specific consent moment (the Auto-Pilot disclosure page, or
+// ConnectTeamPrompt.tsx's own on-page "connect this team?" prompt).
+//
+// Throws rather than returning a {success,error} shape — callers adapt that
+// to whatever their own message channel expects (see the two wrappers).
+async function connectTeamWithBrowserCookies(params: ConnectTeamParams, autopilotEnabled: boolean): Promise<{ id: string }> {
   const ESPN_URL = "https://fantasy.espn.com/";
   const [espnS2Cookie, swidCookie] = await Promise.all([
     browser.cookies.get({ url: ESPN_URL, name: "espn_s2" }),
@@ -76,18 +87,26 @@ async function handleAutopilotEnable(message: AutopilotEnableMessage): Promise<{
   ]);
 
   if (!espnS2Cookie?.value || !swidCookie?.value) {
-    return { success: false, error: "Couldn't find your ESPN login in this browser. Make sure you're signed into fantasy.espn.com, then try again." };
+    throw new Error("Couldn't find your ESPN login in this browser. Make sure you're signed into fantasy.espn.com, then try again.");
   }
 
+  return connectEspnTeam({
+    leagueId: params.leagueId,
+    teamId: params.teamId,
+    season: params.season,
+    leagueName: params.leagueName,
+    espnS2: espnS2Cookie.value,
+    swid: swidCookie.value,
+    autopilotEnabled,
+  });
+}
+
+// externally_connectable wrapper (fourth-and-long:autopilot-enable, from
+// app/(app)/extension/autopilot-connect) — {success,error} shape, matching
+// every other handler on that same onMessageExternal listener.
+async function handleAutopilotEnable(message: AutopilotEnableMessage): Promise<{ success: boolean; error?: string }> {
   try {
-    await enableEspnAutopilot({
-      leagueId: message.leagueId,
-      teamId: message.teamId,
-      season: message.season,
-      leagueName: message.leagueName,
-      espnS2: espnS2Cookie.value,
-      swid: swidCookie.value,
-    });
+    await connectTeamWithBrowserCookies(message, true);
     return { success: true };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Something went wrong." };
@@ -182,6 +201,16 @@ async function handleBackgroundRequest(message: BackgroundRequest): Promise<unkn
       return fetchMyLeagues();
     case "backend:autopilotStatus":
       return fetchAutopilotStatus();
+    case "backend:connectTeam":
+      // Internal channel's convention (handleBackgroundRequest below)
+      // already throws-on-error -> {error} for callBackground to surface,
+      // so this can just throw directly rather than adapting to a
+      // {success,error} shape the way handleAutopilotEnable's external
+      // channel needs to.
+      return connectTeamWithBrowserCookies(
+        { leagueId: message.leagueId, teamId: message.teamId, season: message.season, leagueName: message.leagueName },
+        false
+      );
     case "backend:leagueRoster":
       return fetchLeagueRoster(message.leagueId);
     case "backend:draftBoard":
