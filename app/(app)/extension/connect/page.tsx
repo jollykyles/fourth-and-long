@@ -68,7 +68,7 @@ export default function ExtensionConnectPage() {
         <>
           <IconCheckCircle size={36} className="text-accent-good" />
           <h1 className="font-display text-xl font-extrabold tracking-wide text-chalk">Connected</h1>
-          <p className="text-sm text-chalk-dim">You can close this tab and head to your ESPN or Sleeper roster page.</p>
+          <p className="text-sm text-chalk-dim">You can close this tab and head to your ESPN roster page.</p>
         </>
       )}
 
