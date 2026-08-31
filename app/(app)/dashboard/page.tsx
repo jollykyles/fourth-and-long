@@ -132,6 +132,12 @@ interface DraftBoardEntry {
 // Mirrors lib/espn/client.ts's identical (unexported) constant.
 const BENCH_SLOT_IDS = new Set([20, 21]);
 
+// Mirrors lib/autopilot/lineupDecisions.ts's identical constant — used only
+// to decide when to show the free-agent fallback below (a starter who's
+// OUT/IR with no engine swap decision, meaning bestBenchOption found
+// nothing to compare against).
+const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
+
 type LineupRequest =
   | { kind: "swap"; starterEspnPlayerId: number; benchEspnPlayerId: number }
   | { kind: "fill"; emptySlotLineupId: number; benchEspnPlayerId: number }
@@ -246,14 +252,28 @@ interface WaiverSuggestion {
   reason: string;
 }
 
-// The "moveToIR" case of lib/autopilot/lineupDecisions.ts's LineupDecision
-// — the only kind surfaced here as a suggestion; "swap"/"fill" already
-// have a free suggestion UI via SuggestionRow/findSuggestion below, this
-// would just duplicate it.
+// The "moveToIR" case of lib/autopilot/lineupDecisions.ts's LineupDecision.
 interface IRSuggestion {
   kind: "moveToIR";
   benchEspnPlayerId: number;
   benchName: string;
+  reason: string;
+}
+
+// The "swap" case of lib/autopilot/lineupDecisions.ts's LineupDecision —
+// Auto-Pilot's real, injury/verdict/bye/projection-aware suggestion for a
+// specific starter. Supersedes findSuggestion below (static draft-rank
+// comparison only, blind to injury status) as PlayerRow's primary
+// suggestion source; findSuggestion stays only as a fallback for when the
+// engine has no opinion at all.
+interface EngineSwapDecision {
+  kind: "swap";
+  starterEspnPlayerId: number;
+  starterName: string;
+  starterLineupSlotId: number;
+  benchEspnPlayerId: number;
+  benchName: string;
+  benchLineupSlotId: number;
   reason: string;
 }
 
@@ -440,6 +460,7 @@ function useLeagueActivity(leagueId: string | null, enabled: boolean) {
 function useSuggestions(leagueId: string | null, enabled: boolean) {
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
+  const [swapDecisions, setSwapDecisions] = useState<EngineSwapDecision[] | null>(null);
   const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
   const [lineupHolds, setLineupHolds] = useState<LineupHold[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -448,6 +469,7 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
     if (!leagueId || !enabled) {
       setWaiverSuggestions(null);
       setIRSuggestions(null);
+      setSwapDecisions(null);
       setEspnRecommendation(undefined);
       setLineupHolds(null);
       return;
@@ -459,15 +481,17 @@ function useSuggestions(leagueId: string | null, enabled: boolean) {
           setError(data.error);
           return;
         }
+        const decisions = data.lineupDecisions as Array<{ kind: string }>;
         setWaiverSuggestions(data.waiverDecisions);
-        setIRSuggestions((data.lineupDecisions as Array<{ kind: string }>).filter((d): d is IRSuggestion => d.kind === "moveToIR"));
+        setIRSuggestions(decisions.filter((d): d is IRSuggestion => d.kind === "moveToIR"));
+        setSwapDecisions(decisions.filter((d): d is EngineSwapDecision => d.kind === "swap"));
         setEspnRecommendation(data.espnRecommendation);
         setLineupHolds(data.lineupHolds ?? []);
       })
       .catch(() => setError("Couldn't load suggestions."));
   }, [leagueId, enabled]);
 
-  return { waiverSuggestions, irSuggestions, espnRecommendation, lineupHolds, error };
+  return { waiverSuggestions, irSuggestions, swapDecisions, espnRecommendation, lineupHolds, error };
 }
 
 function useDraftBoard(enabled: boolean) {
@@ -515,6 +539,7 @@ function DashboardContent() {
   const {
     waiverSuggestions,
     irSuggestions,
+    swapDecisions,
     espnRecommendation,
     lineupHolds,
     error: suggestionsError,
@@ -864,6 +889,15 @@ function DashboardContent() {
                     : undefined
                 }
                 holds={lineupHolds ?? undefined}
+                swapDecisions={canExecute ? (swapDecisions ?? undefined) : undefined}
+                onEngineSwap={
+                  canExecute
+                    ? (starterEspnPlayerId, benchEspnPlayerId) =>
+                        executeLineupMove({ kind: "swap", starterEspnPlayerId, benchEspnPlayerId }, [starterEspnPlayerId, benchEspnPlayerId])
+                    : undefined
+                }
+                waiverSuggestions={canExecute ? (waiverSuggestions ?? undefined) : undefined}
+                onJumpToFreeAgents={jumpToFreeAgents}
               />
               {canExecute && emptyStarterSlots.length > 0 && (
                 <EmptySlotsSection
@@ -1517,6 +1551,10 @@ function RosterSection({
   locked,
   onSwap,
   holds,
+  swapDecisions,
+  onEngineSwap,
+  waiverSuggestions,
+  onJumpToFreeAgents,
 }: {
   title: string;
   players: RosterPlayer[];
@@ -1536,6 +1574,12 @@ function RosterSection({
   // explains why Auto-Pilot left a STARTER alone, there's no equivalent
   // concept for a bench player.
   holds?: LineupHold[];
+  // Same starters-only scoping — Auto-Pilot's real decision engine's
+  // opinion per starter, preferred over the local findSuggestion below.
+  swapDecisions?: EngineSwapDecision[];
+  onEngineSwap?: (starterEspnPlayerId: number, benchEspnPlayerId: number) => void;
+  waiverSuggestions?: WaiverSuggestion[];
+  onJumpToFreeAgents?: (positionLabel: string) => void;
 }) {
   if (players.length === 0) return null;
   return (
@@ -1555,6 +1599,10 @@ function RosterSection({
             locked={!!locked}
             onSwap={onSwap}
             holdReason={holds?.find((h) => h.espnPlayerId === p.espnPlayerId)?.reason}
+            engineSwap={swapDecisions?.find((d) => d.starterEspnPlayerId === p.espnPlayerId)}
+            onEngineSwap={onEngineSwap}
+            freeAgentFallback={p.position ? waiverSuggestions?.find((w) => w.position === p.position) : undefined}
+            onJumpToFreeAgents={onJumpToFreeAgents}
           />
         ))}
       </ul>
@@ -1885,6 +1933,10 @@ function PlayerRow({
   locked,
   onSwap,
   holdReason,
+  engineSwap,
+  onEngineSwap,
+  freeAgentFallback,
+  onJumpToFreeAgents,
 }: {
   player: RosterPlayer;
   season: string | null;
@@ -1900,9 +1952,20 @@ function PlayerRow({
   // bench player (holds are starters-only) or when Auto-Pilot's
   // suggestions haven't loaded/aren't available for this league yet.
   holdReason?: string;
+  // Auto-Pilot's real decision engine's own opinion for this exact
+  // starter, when it has one — takes priority over the local
+  // findSuggestion-derived `suggestion` below.
+  engineSwap?: EngineSwapDecision;
+  onEngineSwap?: (starterEspnPlayerId: number, benchEspnPlayerId: number) => void;
+  // A same-position free-agent suggestion, shown only when this starter
+  // needs help (OUT/IR/bye) and the engine found no valid bench
+  // replacement to swap in instead.
+  freeAgentFallback?: WaiverSuggestion;
+  onJumpToFreeAgents?: (positionLabel: string) => void;
 }) {
   const suggestion = bench && lookup ? findSuggestion(player.position, player.sleeperPlayerId, lookup, bench) : null;
   const phase = phaseFor?.(player.espnPlayerId) ?? "idle";
+  const needsHelp = (player.injuryStatus !== null && OUT_INJURY_STATUSES.has(player.injuryStatus)) || player.onBye;
   const [whyExpanded, setWhyExpanded] = useState(false);
   const [trendExpanded, setTrendExpanded] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -2062,7 +2125,19 @@ function PlayerRow({
             ))}
         </div>
       )}
-      {suggestion && onSwap && (
+      {engineSwap && onEngineSwap && (
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-wire pt-2">
+          <p className="text-xs text-accent">▲ {engineSwap.reason}</p>
+          <button
+            onClick={() => onEngineSwap(engineSwap.starterEspnPlayerId, engineSwap.benchEspnPlayerId)}
+            disabled={phase !== "idle"}
+            className="shrink-0 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-board-deep disabled:opacity-50"
+          >
+            {locked ? "🔒 Upgrade" : phase === "busy" ? "Swapping…" : phase === "success" ? "✓ Done" : "Swap"}
+          </button>
+        </div>
+      )}
+      {!engineSwap && suggestion && onSwap && (
         <SuggestionRow
           suggestion={suggestion}
           phase={phase}
@@ -2070,6 +2145,16 @@ function PlayerRow({
           verb="Swap"
           onExecute={() => onSwap(player, suggestion.benchPlayer)}
         />
+      )}
+      {!engineSwap && needsHelp && freeAgentFallback && (
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-wire pt-2">
+          <p className="text-xs text-accent-x">
+            ⚠ No bench option — {freeAgentFallback.addName} is available as a free agent.
+          </p>
+          <button onClick={() => player.position && onJumpToFreeAgents?.(player.position)} className="shrink-0 text-xs underline">
+            Browse →
+          </button>
+        </div>
       )}
       {bench && lookup && phaseFor && onSwap && (
         <BenchPickerToggle

@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callBackground } from "@/lib/messages";
 import { withTimeout } from "@/lib/withTimeout";
 import { sendEspnTransaction, sendEspnUpdateBid } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
-import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup, MyLeague } from "@/lib/backendApi";
+import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, SwapDecision, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup, MyLeague } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
 import { FREE_AGENT_POSITIONS } from "@/lib/espnParse";
 import type { EspnTransactionItem } from "@/lib/espnWrite";
@@ -33,6 +33,12 @@ function lineupSlotLabel(slotId: number): string {
   if (slotId === IR_SLOT_ID) return "IR";
   return FREE_AGENT_POSITIONS.find((p) => p.slotId === slotId)?.label ?? `slot ${slotId}`;
 }
+
+// Mirrors lib/autopilot/lineupDecisions.ts's identical constant — used only
+// to decide when to show the free-agent fallback below (a starter who's
+// OUT/IR with no engine swap decision, meaning the engine found nothing to
+// compare against on the bench).
+const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
 
 interface BoardLookup {
   bySleeperId: Map<string, DraftBoardEntry>;
@@ -109,6 +115,7 @@ export function SyncedRosterPlan({
   // actually executes it.
   const [waiverSuggestions, setWaiverSuggestions] = useState<WaiverSuggestion[] | null>(null);
   const [irSuggestions, setIRSuggestions] = useState<IRSuggestion[] | null>(null);
+  const [swapDecisions, setSwapDecisions] = useState<SwapDecision[] | null>(null);
   const [espnRecommendation, setEspnRecommendation] = useState<EspnRecommendation | null | undefined>(undefined);
   // Keyed by espnPlayerId — bye-week and weekly-matchup context, same data
   // the web dashboard's roster view shows, merged onto this sidebar's
@@ -116,6 +123,15 @@ export function SyncedRosterPlan({
   // than duplicated into a second roster fetch.
   const [matchupByEspnPlayerId, setMatchupByEspnPlayerId] = useState<Map<number, PlayerMatchup>>(new Map());
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  // Scroll target for a starter's "no bench option, browse free agents"
+  // fallback below — FreeAgentBrowser manages its own position selection
+  // internally, so this only jumps the panel there rather than
+  // pre-selecting a position (matches this codebase's minimal-cross-
+  // reference scoping for that feature).
+  const freeAgentsRef = useRef<HTMLDivElement>(null);
+  function jumpToFreeAgents() {
+    freeAgentsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   // League-wide (every team's moves, not just this one) — see
   // backendApi.ts's fetchLeagueActivity comment.
   const [leagueActivity, setLeagueActivity] = useState<LeagueActivityEntry[] | null>(null);
@@ -141,6 +157,7 @@ export function SyncedRosterPlan({
       callBackground<{
         waiverDecisions: WaiverSuggestion[];
         irDecisions: IRSuggestion[];
+        swapDecisions: SwapDecision[];
         espnRecommendation: EspnRecommendation | null;
         matchups: PlayerMatchup[];
       }>({
@@ -153,6 +170,7 @@ export function SyncedRosterPlan({
       .then((data) => {
         setWaiverSuggestions(data.waiverDecisions);
         setIRSuggestions(data.irDecisions);
+        setSwapDecisions(data.swapDecisions);
         setEspnRecommendation(data.espnRecommendation);
         setMatchupByEspnPlayerId(new Map(data.matchups.map((m) => [m.espnPlayerId, m])));
       })
@@ -330,6 +348,17 @@ export function SyncedRosterPlan({
     return executeTransaction("lineup_move_to_ir", "ROSTER", [
       { playerId: bench.espnPlayerId, type: "LINEUP", fromLineupSlotId: bench.lineupSlotId, toLineupSlotId: IR_SLOT_ID },
     ]);
+  }
+
+  // Auto-Pilot's real decision engine's own swap suggestion (see
+  // lib/autopilot/lineupDecisions.ts) — same re-check-against-live-roster
+  // discipline as handleIRSuggestion above, since the decision only carries
+  // ids/names/reason, not a trusted-fresh lineupSlotId.
+  function handleEngineSwap(decision: SwapDecision) {
+    const starter = players.find((p) => p.espnPlayerId === decision.starterEspnPlayerId);
+    const bench = players.find((p) => p.espnPlayerId === decision.benchEspnPlayerId);
+    if (!starter || !bench) return setSwapError("Your roster changed — reload and try again.");
+    return handleSwap(starter, bench);
   }
 
   // ESPN's own recommendation (see backendApi.ts's EspnRecommendation) can
@@ -536,6 +565,8 @@ export function SyncedRosterPlan({
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {starters.map((p, i) => {
             const suggestion = findSuggestion(p.position, p.sleeperPlayerId, lookup, rosterIds, bench);
+            const engineSwap = swapDecisions?.find((d) => d.starterEspnPlayerId === p.espnPlayerId);
+            const freeAgentFallback = p.position ? waiverSuggestions?.find((w) => w.position === p.position) : undefined;
             return (
               <RosterPlayerRow
                 key={`${p.sleeperPlayerId ?? p.name}-${i}`}
@@ -546,6 +577,10 @@ export function SyncedRosterPlan({
                 phase={phaseFor(p.espnPlayerId)}
                 locked={!entitled}
                 onExecute={suggestion?.source === "bench" ? () => handleSwap(p, suggestion.benchPlayer) : undefined}
+                engineSwap={engineSwap}
+                onEngineSwap={engineSwap ? () => handleEngineSwap(engineSwap) : undefined}
+                freeAgentFallback={freeAgentFallback}
+                onJumpToFreeAgents={jumpToFreeAgents}
               />
             );
           })}
@@ -654,7 +689,7 @@ export function SyncedRosterPlan({
       )}
 
       {leagueId && espnSeasonId && scoringPeriodId !== null && (
-        <section>
+        <section ref={freeAgentsRef}>
           <h3 style={sectionHeaderStyle}>FREE AGENTS</h3>
           <FreeAgentBrowser
             leagueId={leagueId}
@@ -820,6 +855,10 @@ function RosterPlayerRow({
   phase,
   locked,
   onExecute,
+  engineSwap,
+  onEngineSwap,
+  freeAgentFallback,
+  onJumpToFreeAgents,
 }: {
   player: SyncedRosterPlayer;
   entry: DraftBoardEntry | undefined;
@@ -828,7 +867,18 @@ function RosterPlayerRow({
   phase: "idle" | "busy" | "success";
   locked: boolean;
   onExecute?: () => void;
+  // Auto-Pilot's real decision engine's own opinion for this exact
+  // starter — takes priority over the local findSuggestion-derived
+  // `suggestion` above when present.
+  engineSwap?: SwapDecision;
+  onEngineSwap?: () => void;
+  // A same-position free-agent suggestion, shown only when this starter
+  // needs help (OUT/IR/bye) and the engine found no valid bench
+  // replacement to swap in instead.
+  freeAgentFallback?: WaiverSuggestion;
+  onJumpToFreeAgents?: () => void;
 }) {
+  const needsHelp = (player.injuryStatus !== null && OUT_INJURY_STATUSES.has(player.injuryStatus)) || !!matchup?.onBye;
   const [newsExpanded, setNewsExpanded] = useState(false);
   const [news, setNews] = useState<PlayerNewsItem[] | null | undefined>(undefined);
   const [newsLoading, setNewsLoading] = useState(false);
@@ -920,15 +970,44 @@ function RosterPlayerRow({
             ))}
         </div>
       )}
-      <SuggestionAction
-        suggestion={suggestion}
-        phase={phase}
-        locked={locked}
-        onExecute={onExecute}
-        verb="Swap"
-        verbIng="Swapping"
-        verbDone="Swapped"
-      />
+      {engineSwap && onEngineSwap && (
+        <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--wire)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ minWidth: 0, fontSize: 11, color: "var(--accent-o)" }}>▲ {engineSwap.reason}</div>
+          <button
+            onClick={onEngineSwap}
+            disabled={phase !== "idle"}
+            style={{ flexShrink: 0, background: "var(--accent-o)", border: "none", borderRadius: 999, color: "var(--board-deep)", fontSize: 11, fontWeight: 700, padding: "4px 10px", cursor: "pointer" }}
+          >
+            {locked ? "🔒 Upgrade" : phase === "busy" ? "Swapping…" : phase === "success" ? "✓ Swapped" : "Swap"}
+          </button>
+        </div>
+      )}
+      {!engineSwap && (
+        <SuggestionAction
+          suggestion={suggestion}
+          phase={phase}
+          locked={locked}
+          onExecute={onExecute}
+          verb="Swap"
+          verbIng="Swapping"
+          verbDone="Swapped"
+        />
+      )}
+      {!engineSwap && needsHelp && freeAgentFallback && (
+        <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--wire)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ minWidth: 0, fontSize: 11, color: "var(--accent-x)" }}>
+            ⚠ No bench option — {freeAgentFallback.addName} is available as a free agent.
+          </div>
+          {onJumpToFreeAgents && (
+            <button
+              onClick={onJumpToFreeAgents}
+              style={{ flexShrink: 0, background: "none", border: "none", color: "var(--chalk-dim)", fontSize: 11, textDecoration: "underline", cursor: "pointer", padding: 0 }}
+            >
+              Browse
+            </button>
+          )}
+        </div>
+      )}
     </RowShell>
   );
 }
