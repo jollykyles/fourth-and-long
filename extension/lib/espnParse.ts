@@ -37,6 +37,7 @@ export function isStarterSlot(lineupSlotId: number): boolean {
 // against a single position the same way; same conservative scoping as
 // findSuggestion's same-position-only rule in SyncedRosterPlan.tsx.
 const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB", 4: "WR", 6: "TE", 16: "D/ST", 17: "K" };
+const FLEX_SLOT_ID = 23;
 
 // Same slot-id space as SINGLE_POSITION_LINEUP_SLOTS, now with FLEX (23)
 // included — that map deliberately excludes it (a swap suggestion into
@@ -224,6 +225,16 @@ export function parseEspnRoster(data: EspnRosterResponse, teamId: number, mySwid
     const occupied = team.roster.entries.filter((e) => e.lineupSlotId === slotId).length;
     for (let i = occupied; i < expected; i++) {
       emptyStarterSlots.push({ lineupSlotId: slotId, position });
+    }
+  }
+  // FLEX excluded above (same reasoning as SINGLE_POSITION_LINEUP_SLOTS'
+  // own comment) — same expected-vs-occupied detection, kept separate since
+  // its "position" is a fixed label rather than a lookup.
+  {
+    const expected = lineupSlotCounts[String(FLEX_SLOT_ID)] ?? 0;
+    const occupied = team.roster.entries.filter((e) => e.lineupSlotId === FLEX_SLOT_ID).length;
+    for (let i = occupied; i < expected; i++) {
+      emptyStarterSlots.push({ lineupSlotId: FLEX_SLOT_ID, position: "FLEX" });
     }
   }
 

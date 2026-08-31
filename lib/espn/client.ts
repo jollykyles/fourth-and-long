@@ -356,7 +356,9 @@ const SINGLE_POSITION_LINEUP_SLOTS: Record<number, string> = { 0: "QB", 2: "RB",
 // sequence (a plain ROSTER/LINEUP transaction, same as any other lineup
 // move, just targeting this slot id).
 export const IR_SLOT_ID = 21;
-const FLEX_SLOT_ID = 23;
+// Exported for lib/autopilot/lineupDecisions.ts — see its
+// FLEX_ELIGIBLE_POSITIONS for what actually fills this slot.
+export const FLEX_SLOT_ID = 23;
 
 export interface EmptyStarterSlot {
   lineupSlotId: number;
@@ -587,6 +589,18 @@ export async function getEspnTeamRosterDetailed(
     const occupied = team.roster.entries.filter((e) => e.lineupSlotId === slotId).length;
     for (let i = occupied; i < expected; i++) {
       emptyStarterSlots.push({ lineupSlotId: slotId, position });
+    }
+  }
+  // FLEX excluded above (accepts RB/WR/TE, not one single position) — same
+  // expected-vs-occupied-count detection, just kept separate since its
+  // "position" is a fixed label rather than a lookup, and
+  // lib/autopilot/lineupDecisions.ts's FLEX_ELIGIBLE_POSITIONS is what
+  // actually resolves "FLEX" to real fillable positions downstream.
+  {
+    const expected = lineupSlotCounts[String(FLEX_SLOT_ID)] ?? 0;
+    const occupied = team.roster.entries.filter((e) => e.lineupSlotId === FLEX_SLOT_ID).length;
+    for (let i = occupied; i < expected; i++) {
+      emptyStarterSlots.push({ lineupSlotId: FLEX_SLOT_ID, position: "FLEX" });
     }
   }
 

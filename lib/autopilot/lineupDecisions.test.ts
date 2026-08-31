@@ -177,6 +177,48 @@ describe("computeLineupDecisions — empty slot fill", () => {
   });
 });
 
+// FLEX_SLOT_ID (lib/espn/client.ts) — duplicated as a literal, same
+// reasoning as IR_SLOT_ID above.
+const FLEX_SLOT_ID = 23;
+
+describe("computeLineupDecisions — FLEX slot", () => {
+  it("swaps a struggling FLEX starter for a bench WR (cross-position, not just the starter's own RB)", () => {
+    const starter = player({ isStarter: true, position: "RB", lineupSlotId: FLEX_SLOT_ID, injuryStatus: "OUT" });
+    const benchWR = player({ isStarter: false, position: "WR", projectedPoints: 8 });
+    const { decisions } = computeLineupDecisions([starter, benchWR], [], [], []);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "swap", starterEspnPlayerId: starter.espnPlayerId, benchEspnPlayerId: benchWR.espnPlayerId });
+  });
+
+  it("does NOT widen a non-FLEX starter's candidate pool cross-position", () => {
+    const starter = player({ isStarter: true, position: "RB", lineupSlotId: 2, injuryStatus: "OUT" });
+    const benchWR = player({ isStarter: false, position: "WR", projectedPoints: 8 });
+    const { decisions, holds } = computeLineupDecisions([starter, benchWR], [], [], []);
+    expect(decisions).toEqual([]);
+    expect(holds[0]?.reason).toMatch(/No RB on the bench/);
+  });
+
+  it("fills an empty FLEX slot from any eligible position (TE here)", () => {
+    const benchTE = player({ isStarter: false, position: "TE", sleeperPlayerId: "b1" });
+    const emptySlots: DecisionEmptySlot[] = [{ lineupSlotId: FLEX_SLOT_ID, position: "FLEX" }];
+    const { decisions } = computeLineupDecisions(
+      [benchTE],
+      emptySlots,
+      [],
+      [{ sleeperPlayerId: "b1", position: "TE", rank: 20 }]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "fill", emptySlotLineupId: FLEX_SLOT_ID, benchEspnPlayerId: benchTE.espnPlayerId });
+  });
+
+  it("explains a FLEX hold with the RB/WR/TE-specific wording when nothing eligible exists", () => {
+    const starter = player({ isStarter: true, position: "RB", lineupSlotId: FLEX_SLOT_ID });
+    const benchQB = player({ isStarter: false, position: "QB" });
+    const { holds } = computeLineupDecisions([starter, benchQB], [], [], []);
+    expect(holds[0]?.reason).toBe("No RB/WR/TE on the bench to even compare against for this FLEX spot.");
+  });
+});
+
 describe("computeLineupDecisions — moveToIR", () => {
   it("moves an INJURY_RESERVE bench player to IR when a slot is open", () => {
     const bench = player({ isStarter: false, injuryStatus: "INJURY_RESERVE" });

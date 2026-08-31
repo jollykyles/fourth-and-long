@@ -5,11 +5,18 @@
 // nothing here has a human confirming it before it fires: a suggestion a
 // person can shrug off is fine to base on "any better-ranked bench player
 // exists"; a swap that just happens on its own needs a real reason.
-import { IR_SLOT_ID } from "@/lib/espn/client";
+import { IR_SLOT_ID, FLEX_SLOT_ID } from "@/lib/espn/client";
 
 // ESPN's own confirmed injuryStatus values (see lib/espn/client.ts) —
 // these two specifically mean "not playing this week."
 const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
+
+// A starter/empty-slot occupying FLEX (lineupSlotId 23) can be swapped/
+// filled from any of these positions, not just a single one — the roster's
+// own lineupSlotId already tells us when this applies (a player sitting in
+// slot 23 IS the proof FLEX is in play for them), so no separate
+// league-settings flag needs threading through here.
+const FLEX_ELIGIBLE_POSITIONS = new Set(["RB", "WR", "TE"]);
 
 // Minimum projected-points edge required to swap on projections ALONE
 // (verdict/injury triggers below are qualitative and need no margin — a
@@ -162,10 +169,15 @@ function bestBenchOption(
   bench: DecisionRosterPlayer[],
   claimedEspnPlayerIds: Set<number>,
   ranks: RankLookup,
-  recommendations: Map<string, WeeklyRecommendation["verdict"]>
+  recommendations: Map<string, WeeklyRecommendation["verdict"]>,
+  // True when the starter/slot being filled is FLEX itself (lineupSlotId
+  // 23) — widens the candidate pool to any of FLEX_ELIGIBLE_POSITIONS
+  // instead of requiring an exact match against `position`.
+  flexEligible = false
 ): { player: DecisionRosterPlayer; rank: number | null; projectedPoints: number | null } | null {
   const candidates = bench
-    .filter((b) => b.position === position && b.sleeperPlayerId && !claimedEspnPlayerIds.has(b.espnPlayerId))
+    .filter((b) => (flexEligible ? b.position !== null && FLEX_ELIGIBLE_POSITIONS.has(b.position) : b.position === position))
+    .filter((b) => b.sleeperPlayerId && !claimedEspnPlayerIds.has(b.espnPlayerId))
     .filter((b) => verdictFor(b.sleeperPlayerId, recommendations) !== "sit")
     .filter((b) => b.injuryStatus === null || !OUT_INJURY_STATUSES.has(b.injuryStatus))
     .filter((b) => !b.onBye)
@@ -215,13 +227,16 @@ export function computeLineupDecisions(
       continue;
     }
 
-    const option = bestBenchOption(starter.position, bench, claimedEspnPlayerIds, ranks, recommendations);
+    const starterFlexEligible = starter.lineupSlotId === FLEX_SLOT_ID;
+    const option = bestBenchOption(starter.position, bench, claimedEspnPlayerIds, ranks, recommendations, starterFlexEligible);
     if (!option) {
       holds.push({
         espnPlayerId: starter.espnPlayerId,
         name: starter.name,
         lineupSlotId: starter.lineupSlotId,
-        reason: `No ${starter.position} on the bench to even compare against.`,
+        reason: starterFlexEligible
+          ? "No RB/WR/TE on the bench to even compare against for this FLEX spot."
+          : `No ${starter.position} on the bench to even compare against.`,
       });
       continue;
     }
@@ -294,7 +309,7 @@ export function computeLineupDecisions(
   // to filling it with any ranked bench player at that position, no "sit"
   // trigger needed the way a swap needs one.
   for (const slot of emptySlots) {
-    const option = bestBenchOption(slot.position, bench, claimedEspnPlayerIds, ranks, recommendations);
+    const option = bestBenchOption(slot.position, bench, claimedEspnPlayerIds, ranks, recommendations, slot.lineupSlotId === FLEX_SLOT_ID);
     if (!option) continue;
 
     claimedEspnPlayerIds.add(option.player.espnPlayerId);
