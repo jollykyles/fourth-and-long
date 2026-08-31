@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useExtensionInstalled, CHROME_STORE_URL } from "@/lib/useExtensionInstalled";
 import { IconSpinner } from "@/components/icons";
 
@@ -17,10 +16,7 @@ export default function ConnectEspnLeaguePage() {
     <main className="animate-fade-up mx-auto flex max-w-xl flex-col gap-6 px-6 py-16">
       <div>
         <h1 className="font-display text-2xl font-extrabold tracking-wide text-chalk">Connect your ESPN team</h1>
-        <p className="mt-2 text-sm text-chalk-dim">
-          The 4th &amp; Long extension grabs your team automatically — no copying league IDs or session cookies by
-          hand.
-        </p>
+        <p className="mt-2 text-sm text-chalk-dim">The 4th &amp; Long extension grabs your team automatically.</p>
       </div>
 
       {state === "checking" && (
@@ -67,14 +63,6 @@ export default function ConnectEspnLeaguePage() {
           </a>
         </div>
       )}
-
-      <p className="text-xs text-chalk-faint">
-        Using Sleeper instead?{" "}
-        <Link href="/leagues/connect/sleeper" className="font-medium text-accent underline underline-offset-2">
-          Connect a Sleeper team
-        </Link>
-        .
-      </p>
     </main>
   );
 }
