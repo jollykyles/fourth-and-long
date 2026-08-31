@@ -94,7 +94,16 @@ export interface GenerateRecommendationsResult {
 // verdictFor (lineupDecisions.ts) returns null for it and the decision
 // engine falls through to injury/bye/projection triggers instead, the same
 // soft degradation as before.
-const NEW_CALL_CAP = 200;
+//
+// 200 was tried first and confirmed too high: a real cold-start run (every
+// candidate needing generation — the actual worst case this cap exists
+// for) took ~57s at CLAUDE_CONCURRENCY 10, which combined with anything
+// else in the same request nearly hit Vercel's 60s Hobby ceiling outright
+// (see app/api/cron/refresh-player-intelligence/route.ts's own history —
+// a real run at this cap plus a separate identity sync in the same
+// request produced an actual 504). 120 leaves real margin on its own,
+// running as its own route with nothing else sharing the budget.
+const NEW_CALL_CAP = 120;
 const CLAUDE_CONCURRENCY = 10;
 
 export async function generateWeeklyRecommendations(params: {

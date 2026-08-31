@@ -1,12 +1,17 @@
 name: Refresh player intelligence
 
-# Calls app/api/cron/refresh-player-intelligence, which regrades every
-# fantasy-relevant NFL player against current signals/news (see that
-# route's own comment). Runs here instead of Vercel's native cron because
-# Vercel Hobby only allows once-daily scheduling; GitHub Actions has no
-# such limit. Times below are UTC — roughly 7am / 11am / 3pm / 7pm US
-# Eastern (shifts by an hour across DST), spread across a typical NFL
-# news day (morning injury reports through evening practice reports).
+# Two separate calls, deliberately sequential steps hitting two separate
+# routes rather than one combined endpoint — a real test run combining
+# both pieces in a single Vercel function hit the 60s Hobby ceiling
+# outright (a confirmed 504). sync-espn-identity keeps
+# players.espn_player_id fresh; refresh-player-intelligence regrades
+# every fantasy-relevant player against current signals/news, reading
+# whatever identity mapping the first step just wrote. Runs here instead
+# of Vercel's native cron because Vercel Hobby only allows once-daily
+# scheduling; GitHub Actions has no such limit. Times below are UTC —
+# roughly 7am / 11am / 3pm / 7pm US Eastern (shifts by an hour across
+# DST), spread across a typical NFL news day (morning injury reports
+# through evening practice reports).
 on:
   schedule:
     - cron: "0 11 * * *"
@@ -19,8 +24,14 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - name: Call refresh-player-intelligence
+      - name: Sync ESPN player identity
         run: |
-          curl --fail --show-error --max-time 120 \
+          curl --fail --show-error --max-time 90 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/sync-espn-identity"
+
+      - name: Refresh player intelligence
+        run: |
+          curl --fail --show-error --max-time 90 \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             "https://4thandlong.gg/api/cron/refresh-player-intelligence"
