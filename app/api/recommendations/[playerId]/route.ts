@@ -74,16 +74,26 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
   }
 
   const nflTeam = signalRow.players?.nfl_team ?? null;
-  const { data: oddsRow } = nflTeam
-    ? await admin
-        .from("team_week_odds")
-        .select("spread, total")
-        .eq("season", season)
-        .eq("season_type", seasonType)
-        .eq("week", week)
-        .eq("nfl_team", nflTeam)
-        .maybeSingle()
-    : { data: null };
+  const [{ data: oddsRow }, { data: weatherRow }] = nflTeam
+    ? await Promise.all([
+        admin
+          .from("team_week_odds")
+          .select("spread, total")
+          .eq("season", season)
+          .eq("season_type", seasonType)
+          .eq("week", week)
+          .eq("nfl_team", nflTeam)
+          .maybeSingle(),
+        admin
+          .from("game_weather")
+          .select("is_dome, temperature_f, wind_mph, precipitation_chance")
+          .eq("season", season)
+          .eq("season_type", seasonType)
+          .eq("week", week)
+          .eq("nfl_team", nflTeam)
+          .maybeSingle(),
+      ])
+    : [{ data: null }, { data: null }];
 
   const newsFingerprint = news?.fingerprint ?? null;
   let existingQuery = admin
@@ -117,6 +127,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
       recentNews,
       spread: oddsRow?.spread ?? null,
       gameTotal: oddsRow?.total ?? null,
+      isDome: weatherRow?.is_dome ?? false,
+      temperatureF: weatherRow?.temperature_f ?? null,
+      windMph: weatherRow?.wind_mph ?? null,
+      precipitationChance: weatherRow?.precipitation_chance ?? null,
     });
 
     const { data: inserted, error: insertErr } = await admin
