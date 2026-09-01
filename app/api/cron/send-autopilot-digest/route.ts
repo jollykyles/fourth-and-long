@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sendAutopilotDigests } from "@/lib/notifications/autopilotDigest";
+import { alertAdmin } from "@/lib/notifications/alertAdmin";
 
 export const maxDuration = 30;
 
@@ -23,6 +24,11 @@ export async function GET(req: Request) {
     const result = await sendAutopilotDigests();
     return NextResponse.json({ result });
   } catch (err) {
+    // Same Resend dependency as the digest send itself, so a Resend outage
+    // takes this alert down too — the best signal available without a
+    // second notification provider, still better than nothing for every
+    // other failure mode (a DB error, a bug in sendAutopilotDigests).
+    await alertAdmin("send-autopilot-digest", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Digest send failed." }, { status: 500 });
   }
 }

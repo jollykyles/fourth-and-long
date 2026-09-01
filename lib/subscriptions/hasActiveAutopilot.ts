@@ -59,3 +59,27 @@ export async function hasActiveAutopilot(userId: string): Promise<boolean> {
   const { data: settings } = await admin.from("app_settings").select("season_pass_expires_at").eq("id", 1).maybeSingle();
   return !!settings?.season_pass_expires_at && settings.season_pass_expires_at > nowIso;
 }
+
+export type AutopilotSubscriptionStatus = "active" | "past_due" | "none";
+
+// A richer read than the plain boolean above, for the one place (the
+// account page's billing section) that needs to tell "never subscribed"
+// apart from "subscribed, but the last payment failed" — both are
+// !entitled, but a declined card deserves "update your card," not the
+// same generic upgrade prompt. Still fails closed the same way: only
+// "active" from hasActiveAutopilot's own check counts as real
+// entitlement; this never grants anything past_due wouldn't already get
+// denied by that function.
+export async function getAutopilotStatus(userId: string): Promise<AutopilotSubscriptionStatus> {
+  if (await hasActiveAutopilot(userId)) return "active";
+
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("subscriptions")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("plan", "monthly")
+    .eq("status", "past_due")
+    .maybeSingle();
+  return data ? "past_due" : "none";
+}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { alertAdmin } from "@/lib/notifications/alertAdmin";
 import { decideAutopilotForLeague } from "@/lib/autopilot/decideAutopilotForLeague";
 import { getNflState } from "@/lib/sleeper/client";
 import { SLEEPER_TO_SCHEMA_SEASON_TYPE } from "@/lib/signals/closeCallFlags";
@@ -111,22 +112,25 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
-  const admin = createAdminClient();
-  const { data: leagues, error } = await admin
-    .from("leagues")
-    .select("*")
-    .eq("autopilot_enabled", true)
-    .eq("platform", "espn");
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  try {
+    const admin = createAdminClient();
+    const { data: leagues, error } = await admin
+      .from("leagues")
+      .select("*")
+      .eq("autopilot_enabled", true)
+      .eq("platform", "espn");
+    if (error) throw new Error(`Couldn't load autopilot leagues: ${error.message}`);
+
+    await refreshDecisionInputs();
+
+    const results = [];
+    for (const league of leagues ?? []) {
+      results.push(await decideAutopilotForLeague(league, admin));
+    }
+
+    return NextResponse.json({ decidedLeagues: results.length, results });
+  } catch (err) {
+    await alertAdmin("autopilot-decide", err);
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Unknown error." }, { status: 500 });
   }
-
-  await refreshDecisionInputs();
-
-  const results = [];
-  for (const league of leagues ?? []) {
-    results.push(await decideAutopilotForLeague(league, admin));
-  }
-
-  return NextResponse.json({ decidedLeagues: results.length, results });
 }
