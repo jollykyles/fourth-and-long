@@ -21,6 +21,14 @@ export interface RefreshOddsResult {
 // treated as one global value that lib/signals/refresh.ts and
 // lib/recommendations/generate.ts already use, not computed per-game
 // from commence_time.
+//
+// The Odds API's /odds endpoint isn't scoped to "this week" — a real
+// response can include next week's games too, once DraftKings has early
+// lines up (confirmed live: caused a duplicate (season, season_type,
+// week, nfl_team) key when a team's next-week game showed up alongside
+// its current-week one, since both got stamped with the same
+// nflState.week). Deduped below by keeping each team's single soonest
+// (by commence_time) game — that's always the actual current-week matchup.
 export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
   const admin = createAdminClient();
   const nflState = await getNflState();
@@ -28,16 +36,22 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
 
   const games = await fetchNflOdds(apiKey);
   const unmatchedTeamNames: string[] = [];
-  const rows: {
-    season: string;
-    season_type: string;
-    week: number;
-    nfl_team: string;
+
+  interface TeamEntry {
     opponent: string;
     is_home: boolean;
     spread: number | null;
     total: number | null;
-  }[] = [];
+    commenceTime: string;
+  }
+  const byTeam = new Map<string, TeamEntry>();
+
+  const considerEntry = (team: string, entry: TeamEntry) => {
+    const existing = byTeam.get(team);
+    if (!existing || entry.commenceTime < existing.commenceTime) {
+      byTeam.set(team, entry);
+    }
+  };
 
   for (const game of games) {
     const homeAbbr = oddsApiTeamNameToAbbr(game.homeTeam);
@@ -46,27 +60,32 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
     if (!awayAbbr) unmatchedTeamNames.push(game.awayTeam);
     if (!homeAbbr || !awayAbbr) continue;
 
-    rows.push({
-      season: nflState.season,
-      season_type: seasonType,
-      week: nflState.week,
-      nfl_team: homeAbbr,
+    considerEntry(homeAbbr, {
       opponent: awayAbbr,
       is_home: true,
       spread: game.homeSpread,
       total: game.total,
+      commenceTime: game.commenceTime,
     });
-    rows.push({
-      season: nflState.season,
-      season_type: seasonType,
-      week: nflState.week,
-      nfl_team: awayAbbr,
+    considerEntry(awayAbbr, {
       opponent: homeAbbr,
       is_home: false,
       spread: game.awaySpread,
       total: game.total,
+      commenceTime: game.commenceTime,
     });
   }
+
+  const rows = Array.from(byTeam.entries()).map(([nfl_team, entry]) => ({
+    season: nflState.season,
+    season_type: seasonType,
+    week: nflState.week,
+    nfl_team,
+    opponent: entry.opponent,
+    is_home: entry.is_home,
+    spread: entry.spread,
+    total: entry.total,
+  }));
 
   if (rows.length > 0) {
     const { error } = await admin

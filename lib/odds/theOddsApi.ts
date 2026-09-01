@@ -36,6 +36,9 @@ interface OddsApiGame {
 export interface GameOdds {
   homeTeam: string;
   awayTeam: string;
+  // Used to pick the soonest game when a team appears more than once in
+  // one response — see refreshOdds.ts's dedup step.
+  commenceTime: string;
   // This team's own spread — negative means favored. Null if DraftKings
   // hasn't posted a line yet (common for games more than ~a week out).
   homeSpread: number | null;
@@ -68,6 +71,7 @@ export async function fetchNflOdds(apiKey: string): Promise<GameOdds[]> {
     return {
       homeTeam: game.home_team,
       awayTeam: game.away_team,
+      commenceTime: game.commence_time,
       homeSpread: homeOutcome?.point ?? null,
       awaySpread: awayOutcome?.point ?? null,
       total: totalOutcome?.point ?? null,
