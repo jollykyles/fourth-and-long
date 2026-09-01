@@ -91,6 +91,18 @@ function UpgradeInner() {
         )}
         {error && <p className="mt-4 text-sm text-accent-x">{error}</p>}
 
+        {/* Reachable from more than just an ESPN league's own suggestion
+            panel (e.g. the account page's plain "See plans" link, with no
+            league context at all) — real gap found in a general audit:
+            nothing anywhere told a Sleeper-only visitor Auto-Pilot's real
+            ESPN roster automation wouldn't do anything for their team
+            before they paid for it. Shown unconditionally rather than
+            detected per-visitor, since it's accurate and harmless to see
+            even for an ESPN user already about to subscribe. */}
+        <p className="mt-4 text-xs text-chalk-dim">
+          Auto-Pilot manages ESPN leagues only right now — Sleeper leagues stay free, read-only suggestions.
+        </p>
+
         <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
           {PLANS.map((plan) => (
             <div key={plan.key} className="flex flex-col rounded-card-lg border border-wire bg-board-raised/60 p-6 text-left shadow-[var(--shadow-raised)] backdrop-blur">

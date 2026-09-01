@@ -34,16 +34,38 @@ interface TurnstileProps {
 // signup. Renders nothing (and never blocks its caller's form) when
 // NEXT_PUBLIC_TURNSTILE_SITE_KEY isn't set, e.g. in an environment where
 // Supabase-side bot protection is also off.
+// Real bug this component used to have, confirmed via a live user report
+// (login page, script failed to load, button stuck disabled with no
+// explanation until a manual refresh): next/script's <Script> had no
+// onError handler at all, and nothing timed out a load that never fired
+// onLoad either (some ad blockers silently drop the request with no error
+// event). scriptLoaded just stayed false forever with zero user-facing
+// signal — this is the fix, a real error/timeout state with a visible
+// retry action.
+const LOAD_TIMEOUT_MS = 10000;
+
 export const Turnstile = forwardRef<TurnstileHandle, TurnstileProps>(function Turnstile({ onToken }, ref) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   const [scriptLoaded, setScriptLoaded] = useState(false);
+  const [scriptError, setScriptError] = useState(false);
+  // Appended to the script src on retry — next/script dedupes internally
+  // by exact src, so a plain re-render/remount after a failed load would
+  // never actually re-request the file. A changing query param makes each
+  // retry a genuinely new src, forcing a fresh network attempt.
+  const [retryCount, setRetryCount] = useState(0);
 
   useImperativeHandle(ref, () => ({
     reset: () => {
       if (widgetId.current) window.turnstile?.reset(widgetId.current);
     },
   }));
+
+  useEffect(() => {
+    if (!TURNSTILE_SITE_KEY || scriptLoaded) return;
+    const timeout = setTimeout(() => setScriptError(true), LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timeout);
+  }, [scriptLoaded, retryCount]);
 
   useEffect(() => {
     if (!scriptLoaded || !TURNSTILE_SITE_KEY || !containerRef.current || !window.turnstile) return;
@@ -63,15 +85,32 @@ export const Turnstile = forwardRef<TurnstileHandle, TurnstileProps>(function Tu
 
   if (!TURNSTILE_SITE_KEY) return null;
 
+  function retry() {
+    setScriptError(false);
+    setScriptLoaded(false);
+    setRetryCount((n) => n + 1);
+  }
+
   return (
     <>
       <Script
-        src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+        key={retryCount}
+        src={`https://challenges.cloudflare.com/turnstile/v0/api.js${retryCount ? `?retry=${retryCount}` : ""}`}
         async
         defer
         onLoad={() => setScriptLoaded(true)}
+        onError={() => setScriptError(true)}
       />
-      <div ref={containerRef} />
+      {scriptError ? (
+        <div className="flex items-center gap-2 text-sm text-accent-x">
+          <span>Verification failed to load.</span>
+          <button type="button" onClick={retry} className="font-medium underline underline-offset-2">
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div ref={containerRef} />
+      )}
     </>
   );
 });

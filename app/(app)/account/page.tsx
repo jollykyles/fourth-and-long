@@ -90,6 +90,18 @@ function NotificationsSection() {
 function BillingSection() {
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  // "active" | "past_due" | "none" | null (loading) — see
+  // lib/subscriptions/hasActiveAutopilot.ts's getAutopilotStatus. Only
+  // used here to decide whether to show the payment-failed banner below;
+  // every other button/behavior on this section is unaffected by it.
+  const [subStatus, setSubStatus] = useState<"active" | "past_due" | "none" | null>(null);
+
+  useEffect(() => {
+    fetch("/api/subscriptions/autopilot-status")
+      .then((res) => res.json())
+      .then((data) => setSubStatus(data.status ?? null))
+      .catch(() => setSubStatus(null));
+  }, []);
 
   async function openPortal() {
     setStatus("loading");
@@ -108,6 +120,12 @@ function BillingSection() {
   return (
     <section className="flex flex-col gap-3 rounded-card-lg border border-wire bg-board-raised/50 p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Subscription</h2>
+      {subStatus === "past_due" && (
+        <p className="rounded-card border border-accent-x/40 bg-accent-x/10 px-3 py-2 text-sm text-accent-x">
+          Your last payment didn&apos;t go through — Auto-Pilot is paused until it&apos;s fixed. Update your card
+          below to pick back up right where it left off.
+        </p>
+      )}
       <p className="text-sm text-chalk-dim">
         Manage your plan, payment method, or cancel — handled entirely by Stripe&apos;s own billing portal.
       </p>

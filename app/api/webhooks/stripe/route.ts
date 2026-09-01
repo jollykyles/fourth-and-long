@@ -73,11 +73,21 @@ export async function POST(req: Request) {
     case "customer.subscription.updated": {
       const subscription = event.data.object as Stripe.Subscription;
       const currentPeriodEnd = new Date(subscription.items.data[0].current_period_end * 1000).toISOString();
-      // "active" or "trialing" both mean the customer can use Auto-Pilot;
-      // anything else (past_due, unpaid, incomplete_expired) means they
-      // can't — collapsed to this project's own two-value status column
-      // rather than mirroring Stripe's full status enum.
-      const status = subscription.status === "active" || subscription.status === "trialing" ? "active" : "canceled";
+      // "active" or "trialing" both mean the customer can use Auto-Pilot.
+      // "past_due" (a declined card, during Stripe's own dunning retry
+      // window — the subscription is NOT cancelled yet) is kept as its own
+      // status rather than collapsed into "canceled" like every other
+      // non-active Stripe status still is (unpaid, incomplete_expired):
+      // hasActiveAutopilot only ever counts "active" either way, so
+      // entitlement itself is unaffected, but this lets the account page
+      // tell a user their card needs attention instead of showing the
+      // same "you never subscribed" upgrade prompt.
+      const status =
+        subscription.status === "active" || subscription.status === "trialing"
+          ? "active"
+          : subscription.status === "past_due"
+            ? "past_due"
+            : "canceled";
       await admin
         .from("subscriptions")
         .update({ status, current_period_end: currentPeriodEnd, updated_at: new Date().toISOString() })

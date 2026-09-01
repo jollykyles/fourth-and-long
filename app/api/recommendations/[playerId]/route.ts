@@ -4,15 +4,23 @@ import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { scorePlayerAmbiguity } from "@/lib/signals/ambiguity";
 import { getNewsFingerprints } from "@/lib/signals/newsFingerprint";
 import { generateRecommendation } from "@/lib/claude/generate";
+import { isRateLimited } from "@/lib/rateLimit/inMemory";
 
 // Called from both the web dashboard (cookie session) and the extension's
 // background service worker (bearer token) — resolveAuthedUser handles
-// either. No subscription check yet (Lemon Squeezy is a later build step),
-// just "must be signed in" — this is the premium-tier call in the
-// extension's free/premium split, so that gate is exactly where a real
-// paywall check will eventually go. Reads/writes still go through the admin
-// client because the global cache tables (players / player_weekly_signals /
-// recommendations) intentionally have no RLS policies — see supabase/migrations/0001_init.sql.
+// either. Free for every signed-in user by product decision (confirmed
+// with the user directly, 2026-09-02) — the dashboard's "Close call"
+// button that hits this route has no entitlement gate in the UI either,
+// and gating the backend now would silently take away something free
+// users already have. What WAS a real gap (found in a general audit): no
+// protection at all against a buggy request loop or a single user
+// hammering this route driving unbounded Claude spend on the cache-miss
+// path below — GEN_RATE_LIMIT guards exactly that, without touching who
+// has access. Reads/writes still go through the admin client because the
+// global cache tables (players / player_weekly_signals / recommendations)
+// intentionally have no RLS policies — see supabase/migrations/0001_init.sql.
+const GEN_RATE_LIMIT_MAX = 20;
+const GEN_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 //
 // Serves the cached recommendation for the player's current (signal_hash,
 // news_fingerprint) pair if one exists; otherwise generates it on the spot
@@ -127,6 +135,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
 
   if (existing) {
     return NextResponse.json({ recommendation: existing, isCloseCall: true, cacheHit: true });
+  }
+
+  // Only the cache-miss path below ever calls Claude — every request that
+  // hit `existing` above already returned. Gating here (not at the top of
+  // the route) means normal cached reads, which is most traffic since the
+  // daily batch pass already pre-generates most close calls, are never
+  // rate-limited at all.
+  if (isRateLimited(authed.userId, GEN_RATE_LIMIT_MAX, GEN_RATE_LIMIT_WINDOW_MS)) {
+    return NextResponse.json({ error: "Too many recommendation requests — try again in a bit." }, { status: 429 });
   }
 
   try {

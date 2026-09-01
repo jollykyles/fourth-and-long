@@ -1,6 +1,7 @@
 "use client";
 
-import { useExtensionInstalled, CHROME_STORE_URL } from "@/lib/useExtensionInstalled";
+import { useEffect, useState } from "react";
+import { useExtensionInstalled, canInstallChromeExtension, CHROME_STORE_URL } from "@/lib/useExtensionInstalled";
 import { IconSpinner } from "@/components/icons";
 
 // No more manual league ID / espn_s2 / SWID entry, anywhere — the extension
@@ -11,6 +12,14 @@ import { IconSpinner } from "@/components/icons";
 // fantasy.espn.com if it's already there.
 export default function ConnectEspnLeaguePage() {
   const state = useExtensionInstalled();
+  // Only known client-side (navigator.userAgent) — defaults true so this
+  // never flashes the "wrong platform" message for a beat on a real
+  // Chromium desktop before correcting itself.
+  const [canInstall, setCanInstall] = useState(true);
+
+  useEffect(() => {
+    setCanInstall(canInstallChromeExtension());
+  }, []);
 
   return (
     <main className="animate-fade-up mx-auto flex max-w-xl flex-col gap-6 px-6 py-16">
@@ -26,7 +35,17 @@ export default function ConnectEspnLeaguePage() {
         </div>
       )}
 
-      {state === "not-installed" && (
+      {state === "not-installed" && !canInstall && (
+        <div className="flex flex-col gap-3 rounded-card-lg border border-wire bg-board-raised/50 px-5 py-4">
+          <p className="text-sm text-chalk-dim">
+            Connecting an ESPN team needs the 4th &amp; Long Chrome extension, which only runs on a Chromium desktop
+            browser (Chrome, Edge, Brave, Opera) — not on mobile or Safari/Firefox. Come back on a supported desktop
+            browser to connect.
+          </p>
+        </div>
+      )}
+
+      {state === "not-installed" && canInstall && (
         <div className="flex flex-col gap-3 rounded-card-lg border border-wire bg-board-raised/50 px-5 py-4">
           <p className="text-sm text-chalk-dim">
             You&apos;ll need the extension installed first — once it&apos;s in, come back here (or just head to
