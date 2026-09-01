@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { callBackground } from "@/lib/messages";
 import { withTimeout } from "@/lib/withTimeout";
-import type { AutopilotActivityEntry, MyLeague, WaiverSuggestion, IRSuggestion, SwapDecision } from "@/lib/backendApi";
+import type { AutopilotActivityEntry, MyLeague, WaiverSuggestion, IRSuggestion, SwapDecision, PendingDecision } from "@/lib/backendApi";
 
 interface AutopilotSummarySectionProps {
   leagueId: string;
@@ -14,19 +14,20 @@ interface AutopilotSummarySectionProps {
 // The "at a glance" view this codebase's own backlog flagged as missing
 // from the extension (the web dashboard's had a backward-looking
 // AutopilotActivitySection for a while — this is the first place either
-// app also shows what Auto-Pilot is CURRENTLY poised to do next). Pure
-// visibility only, on purpose: this reads the exact same real decisions
-// lib/autopilot/runAutopilotForLeague.ts's cron sweep would execute
-// (already fetched by the parent for the manual suggestion buttons below,
-// reused here rather than a second fetch), it just can't offer an
-// approve/cancel control on them — Auto-Pilot runs once daily with no
-// preview/hold window at all today, so "cancel before it happens" would
-// need a real product decision about introducing one, not just a UI
-// addition. That's a separate, still-open question.
+// app also shows what Auto-Pilot is CURRENTLY poised to do next). Once the
+// daily decide cron (app/api/cron/autopilot-decide) has run, "Coming up
+// next run" shows the real queued rows from autopilot_pending_decisions,
+// each with a real Cancel button — this is the actual review/hold window
+// the user asked for, not just a preview. Before decide has run for the
+// day (no pending rows yet), this falls back to the same always-live
+// preview it always showed, with no cancel button, since nothing's
+// actually queued yet to cancel.
 export function AutopilotSummarySection({ leagueId, teamId, waiverSuggestions, irSuggestions, swapDecisions }: AutopilotSummarySectionProps) {
   const [myLeagues, setMyLeagues] = useState<MyLeague[] | null>(null);
   const [activity, setActivity] = useState<AutopilotActivityEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingDecision[] | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   useEffect(() => {
     callBackground<{ leagues: MyLeague[] }>({ type: "backend:myLeagues" })
@@ -49,9 +50,30 @@ export function AutopilotSummarySection({ leagueId, teamId, waiverSuggestions, i
       .catch((err) => setError(err instanceof Error ? err.message : "Something went wrong."));
   }, [isAutopilotEnabled, leagueId]);
 
+  useEffect(() => {
+    if (!isAutopilotEnabled) return;
+    callBackground<{ decisions: PendingDecision[] }>({ type: "backend:pendingDecisions", leagueId })
+      .then((data) => setPending(data.decisions))
+      .catch(() => setPending([]));
+  }, [isAutopilotEnabled, leagueId]);
+
   if (myLeagues === null || !isAutopilotEnabled) return null;
 
-  const upcoming = [
+  async function handleCancel(decisionId: string) {
+    setCancellingId(decisionId);
+    try {
+      await callBackground({ type: "backend:cancelPendingDecision", leagueId, decisionId });
+      setPending((prev) => (prev ?? []).filter((d) => d.id !== decisionId));
+    } catch {
+      // Left in the list — the button's own disabled state clears below and
+      // the user can just try again, same recovery as every other
+      // optimistic action in this sidebar.
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  const livePreview = [
     ...(swapDecisions ?? []).map((s) => `Swap in ${s.benchName} for ${s.starterName}`),
     ...(irSuggestions ?? []).map((s) => `Move ${s.benchName} to IR`),
     ...(waiverSuggestions ?? []).map((s) => `Claim ${s.addName}, drop ${s.dropName}`),
@@ -63,11 +85,32 @@ export function AutopilotSummarySection({ leagueId, teamId, waiverSuggestions, i
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div>
           <p style={cardLabelStyle}>Coming up next run</p>
-          {upcoming.length === 0 ? (
+          {pending === null ? (
+            <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading…</p>
+          ) : pending.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {pending.map((decision) => (
+                <div key={decision.id} style={cardStyle}>
+                  <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ fontWeight: 600 }}>{decision.summary}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCancel(decision.id)}
+                      disabled={cancellingId === decision.id}
+                      style={cancelButtonStyle}
+                    >
+                      {cancellingId === decision.id ? "Cancelling…" : "Cancel"}
+                    </button>
+                  </div>
+                  {decision.reason && <div style={{ color: "var(--chalk-dim)", fontSize: 11, marginTop: 2 }}>{decision.reason}</div>}
+                </div>
+              ))}
+            </div>
+          ) : livePreview.length === 0 ? (
             <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Nothing queued right now.</p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {upcoming.map((line, i) => (
+              {livePreview.map((line, i) => (
                 <div key={i} style={cardStyle}>
                   {line}
                 </div>
@@ -127,6 +170,17 @@ const cardStyle = {
   fontSize: 12,
   color: "var(--chalk)",
 };
+
+const cancelButtonStyle = {
+  flexShrink: 0,
+  padding: "3px 8px",
+  borderRadius: "var(--radius)",
+  border: "1px solid var(--wire)",
+  background: "transparent",
+  color: "var(--chalk-dim)",
+  fontSize: 10.5,
+  cursor: "pointer",
+} as const;
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso);

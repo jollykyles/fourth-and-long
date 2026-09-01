@@ -330,6 +330,27 @@ export async function setPlayerProtected(leagueId: string, sleeperPlayerId: stri
   });
 }
 
+// The review half of the decide/hold/review/execute window — today's
+// still-`pending` rows the decide cron already queued for this league, not
+// yet acted on by the execute cron ~2h later. Mirrors the web dashboard's
+// identical pending-decisions section.
+export interface PendingDecision {
+  id: string;
+  kind: string;
+  summary: string;
+  reason: string;
+  executeAfter: string;
+  createdAt: string;
+}
+
+export async function fetchPendingDecisions(leagueId: string): Promise<{ decisions: PendingDecision[] }> {
+  return authedFetch(`/api/leagues/${leagueId}/pending-decisions`);
+}
+
+export async function cancelPendingDecision(leagueId: string, decisionId: string): Promise<{ ok: boolean }> {
+  return authedFetch(`/api/leagues/${leagueId}/pending-decisions/${decisionId}/cancel`, { method: "POST" });
+}
+
 export interface AuditLogEntry {
   actor: "user" | "autopilot";
   espnLeagueId: string;

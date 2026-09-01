@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { resolveAuthedUser } from "@/lib/auth/resolveAuthedUser";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { encryptSecret } from "@/lib/crypto/secretBox";
-import { runAutopilotForLeague } from "@/lib/autopilot/runAutopilotForLeague";
+import { decideAutopilotForLeague } from "@/lib/autopilot/decideAutopilotForLeague";
+import { executeAutopilotForLeague } from "@/lib/autopilot/executeAutopilotForLeague";
 
 interface ConnectBody {
   leagueId?: string;
@@ -99,18 +100,26 @@ export async function POST(req: Request) {
   if (result.error) return NextResponse.json({ error: result.error.message }, { status: 500 });
 
   // Auto-Pilot's real decision engine otherwise only ever runs once/day via
-  // the cron sweep (app/api/cron/autopilot-run) — a team connected mid-day
-  // would sit untouched until the next scheduled run even though it's
-  // already paid-for and enabled. Fires once, right here, the moment this
-  // request is the one that actually turned autopilot_enabled on — never
-  // for the free-connect (autopilotEnabled: false) path. Awaited inline
-  // rather than fire-and-forget: a single league's run is well within a
-  // normal request's time budget (the cron's own 60s ceiling concern is
-  // about looping over every autopilot league, not just one), and
-  // runAutopilotForLeague never throws (see its own doc comment) so this
-  // can't turn a successful connect into a failed response.
+  // the two-phase cron sweep (app/api/cron/autopilot-decide, then
+  // app/api/cron/autopilot-run ~2h later) — a team connected mid-day would
+  // sit untouched until the next scheduled decide/execute cycle even
+  // though it's already paid-for and enabled. Fires once, right here, the
+  // moment this request is the one that actually turned autopilot_enabled
+  // on — never for the free-connect (autopilotEnabled: false) path.
+  // ignoreHoldWindow: true because there's no one to hold a review window
+  // for — the user is actively on the page turning this on right now, so
+  // this decides and executes in the same request rather than leaving the
+  // hold window's real purpose (letting a user who checks in later cancel
+  // something they didn't expect) apply to an action they just took
+  // themselves. Awaited inline rather than fire-and-forget: a single
+  // league's pass is well within a normal request's time budget (the
+  // cron's own 60s ceiling concern is about looping over every autopilot
+  // league, not just one), and neither function ever throws (see their own
+  // doc comments) so this can't turn a successful connect into a failed
+  // response.
   if (result.data.autopilot_enabled) {
-    await runAutopilotForLeague(result.data, admin);
+    await decideAutopilotForLeague(result.data, admin);
+    await executeAutopilotForLeague(result.data, admin, { ignoreHoldWindow: true });
   }
 
   return NextResponse.json({ id: result.data.id });

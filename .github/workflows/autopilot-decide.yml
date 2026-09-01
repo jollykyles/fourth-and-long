@@ -1,0 +1,27 @@
+name: Auto-Pilot decide
+
+# Calls app/api/cron/autopilot-decide, which computes each entitled
+# league's lineup/waiver decisions and queues them into
+# autopilot_pending_decisions instead of executing them — the "decide"
+# half of the decide/hold/review/execute split. autopilot-run (Vercel's
+# native cron, vercel.json's 0 12 * * *) is the "execute" half, 2 hours
+# later, giving a user who checks in during that window a real chance to
+# see what's about to happen and cancel it.
+#
+# Not on Vercel's native cron itself since that slot is already spoken for
+# by autopilot-run — same reason send-autopilot-digest.yml uses GitHub
+# Actions instead.
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch: {} # manual "Run workflow" button, for testing
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call autopilot-decide
+        run: |
+          curl --fail --show-error --max-time 90 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/autopilot-decide"

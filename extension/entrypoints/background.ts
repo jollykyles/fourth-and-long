@@ -12,6 +12,8 @@ import {
   fetchAutopilotActivity,
   fetchProtectedPlayers,
   setPlayerProtected,
+  fetchPendingDecisions,
+  cancelPendingDecision,
   fetchPlayerNews,
   fetchTeamSignalEvents,
   fetchDraftInsights,
@@ -228,6 +230,10 @@ async function handleBackgroundRequest(message: BackgroundRequest): Promise<unkn
       return fetchProtectedPlayers(message.leagueId);
     case "backend:setPlayerProtected":
       return setPlayerProtected(message.leagueId, message.sleeperPlayerId, message.protect);
+    case "backend:pendingDecisions":
+      return fetchPendingDecisions(message.leagueId);
+    case "backend:cancelPendingDecision":
+      return cancelPendingDecision(message.leagueId, message.decisionId);
     case "backend:playerNews":
       return fetchPlayerNews(message.espnPlayerId);
     case "backend:teamSignalEvents":
