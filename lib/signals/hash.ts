@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
-import type { PracticeStatus, GameStatus } from "@/lib/signals/sportradar";
+import type { GameStatus } from "@/lib/signals/ambiguity";
 
 // Recomputed every time a player's signals are refreshed. Recommendations are
 // only regenerated when this hash actually changes (see player_weekly_signals /
 // recommendations schema) — this is what keeps LLM spend proportional to real
 // changes in the world, not to how often the cron happens to run.
 export interface CanonicalSignalInput {
-  practiceWed: PracticeStatus;
-  practiceThu: PracticeStatus;
-  practiceFri: PracticeStatus;
   gameStatus: GameStatus;
+  // ESPN's real injury-report commentary (lib/espn/injuries.ts) — included
+  // so a genuinely new note re-triggers Claude even when gameStatus itself
+  // didn't change (e.g. still "Questionable" but the prose now says
+  // "trending toward playing" instead of "unclear").
+  injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
 }
@@ -19,10 +21,8 @@ export function computeSignalHash(input: CanonicalSignalInput): string {
   // values always canonicalize to the same string, and therefore same hash,
   // regardless of object construction order.
   const canonical = [
-    ["practiceWed", input.practiceWed],
-    ["practiceThu", input.practiceThu],
-    ["practiceFri", input.practiceFri],
     ["gameStatus", input.gameStatus],
+    ["injuryNote", input.injuryNote],
     ["snapPct", roundOrNull(input.snapPct)],
     ["snapPctPrevAvg", roundOrNull(input.snapPctPrevAvg)],
   ]

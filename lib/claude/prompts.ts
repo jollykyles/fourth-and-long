@@ -11,11 +11,15 @@ honest "nothing notable this week" is a completely fine answer. Don't
 manufacture drama or hedge just because you were asked.
 
 How to read the signals you're given:
-- practiceWed/Thu/Fri: "full" | "limited" | "dnp" (did not participate) |
-  null (no practice that day, or nothing reported yet). A trend across the
-  week (e.g. limited -> limited -> full) matters more than any single day.
 - gameStatus: the team's official designation — "questionable" | "doubtful"
-  | null. This is the team's own signal about game-day availability.
+  | "out" | null. This is the team's own signal about game-day availability.
+- injuryNote (when present): ESPN's own real, current injury-report
+  commentary — real beat-reporter prose, not a summary you should take at
+  face value without judgment. It often narrates exactly the kind of
+  practice-participation detail a bare status can't ("progressing well,"
+  "trending toward being available," "will be updated once practice
+  reports are released") — read it the way you'd read recentNews below,
+  weighing severity and trend, not just presence.
 - snapPct / snapPctPrevAvg: this week's offensive snap share vs. the
   player's trailing 3-game average. A swing here can mean a role change
   (bigger or smaller role) independent of any injury.
@@ -69,10 +73,10 @@ export interface PlayerSignalContext {
   team: string | null;
   season: string;
   week: number;
-  practiceWed: string | null;
-  practiceThu: string | null;
-  practiceFri: string | null;
   gameStatus: string | null;
+  // ESPN's real injury-report commentary (lib/espn/injuries.ts), or null
+  // when this player has no current injury-report presence at all.
+  injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
   ambiguityReasons: string[];
@@ -96,8 +100,8 @@ export function buildUserPrompt(ctx: PlayerSignalContext): string {
   return `Player: ${ctx.playerName} (${ctx.position}${ctx.team ? `, ${ctx.team}` : ""})
 Week ${ctx.week}, ${ctx.season} season
 
-Practice: Wed ${ctx.practiceWed ?? "—"} / Thu ${ctx.practiceThu ?? "—"} / Fri ${ctx.practiceFri ?? "—"}
 Game status: ${ctx.gameStatus ?? "none listed"}
+Injury note: ${ctx.injuryNote ?? "none"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
 Vegas: ${oddsLine}
 Recent news: ${ctx.recentNews ?? "none"}

@@ -5,10 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 const MAX_EVENTS = 30;
 
 const METRIC_LABEL: Record<string, string> = {
-  practice_wed: "Wednesday practice",
-  practice_thu: "Thursday practice",
-  practice_fri: "Friday practice",
   game_status: "Game status",
+  injury_note: "Injury report",
   snap_pct: "Snap share",
   close_call: "Close call",
 };

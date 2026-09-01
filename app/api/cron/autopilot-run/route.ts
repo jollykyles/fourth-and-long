@@ -54,22 +54,14 @@ async function refreshDecisionInputs(): Promise<void> {
   // to refresh outside an active preseason/regular-season week.
   if (seasonType !== "PRE" && seasonType !== "REG") return;
 
-  const apiKey = process.env.SPORTRADAR_API_KEY;
-  const accessLevel = process.env.SPORTRADAR_ACCESS_LEVEL as "trial" | "production" | undefined;
-  if (apiKey && accessLevel) {
-    try {
-      await refreshWeeklySignals({
-        seasonYear: Number(nflState.season),
-        seasonType,
-        week: nflState.week,
-        sportradarApiKey: apiKey,
-        sportradarAccessLevel: accessLevel,
-      });
-    } catch (err) {
-      console.error("autopilot-run: signals refresh failed", err);
-    }
-  } else {
-    console.error("autopilot-run: Sportradar env vars not configured, skipping signals refresh");
+  try {
+    await refreshWeeklySignals({
+      seasonYear: Number(nflState.season),
+      seasonType,
+      week: nflState.week,
+    });
+  } catch (err) {
+    console.error("autopilot-run: signals refresh failed", err);
   }
 
   try {

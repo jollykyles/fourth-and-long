@@ -24,10 +24,8 @@ interface OddsRow {
 
 interface SignalRow {
   sleeper_player_id: string;
-  practice_wed: AmbiguityInput["practiceWed"];
-  practice_thu: AmbiguityInput["practiceThu"];
-  practice_fri: AmbiguityInput["practiceFri"];
   game_status: AmbiguityInput["gameStatus"];
+  injury_note: string | null;
   snap_pct: number | null;
   snap_pct_prev_avg: number | null;
   signal_hash: string;
@@ -138,7 +136,7 @@ export async function generateWeeklyRecommendations(params: {
   const signalRows = await fetchAllPages<SignalRow>((offset) =>
     admin
       .from("player_weekly_signals")
-      .select("sleeper_player_id, practice_wed, practice_thu, practice_fri, game_status, snap_pct, snap_pct_prev_avg, signal_hash")
+      .select("sleeper_player_id, game_status, injury_note, snap_pct, snap_pct_prev_avg, signal_hash")
       .eq("season", params.season)
       .eq("season_type", seasonType)
       .eq("week", params.week)
@@ -163,10 +161,10 @@ export async function generateWeeklyRecommendations(params: {
   );
   const oddsByTeam = new Map(oddsRows.map((r) => [r.nfl_team, r]));
 
-  // A player with no Sportradar injury-report presence at all (the common
-  // case — most players are never on it) gets no player_weekly_signals
-  // row, not a blocker to grading them: falls back to an all-null signal
-  // snapshot, which still hashes to a stable, cacheable value (see
+  // A player with no ESPN injury-report presence at all (the common case
+  // — most players are never on it) gets no player_weekly_signals row, not
+  // a blocker to grading them: falls back to an all-null signal snapshot,
+  // which still hashes to a stable, cacheable value (see
   // computeSignalHash) — news alone can still change their fingerprint and
   // trigger a fresh look even with zero injury-report signal.
   const candidates = players.map((p) => {
@@ -174,8 +172,7 @@ export async function generateWeeklyRecommendations(params: {
     const news = p.espn_player_id !== null ? newsFingerprints.get(p.espn_player_id) : undefined;
     const odds = p.nfl_team !== null ? oddsByTeam.get(p.nfl_team) : undefined;
     const signalHash =
-      signal?.signal_hash ??
-      computeSignalHash({ practiceWed: null, practiceThu: null, practiceFri: null, gameStatus: null, snapPct: null, snapPctPrevAvg: null });
+      signal?.signal_hash ?? computeSignalHash({ gameStatus: null, injuryNote: null, snapPct: null, snapPctPrevAvg: null });
     return {
       player: p,
       signal,
@@ -187,9 +184,6 @@ export async function generateWeeklyRecommendations(params: {
       ambiguity: scorePlayerAmbiguity({
         playerId: p.sleeper_player_id,
         position: p.position ?? "",
-        practiceWed: signal?.practice_wed ?? null,
-        practiceThu: signal?.practice_thu ?? null,
-        practiceFri: signal?.practice_fri ?? null,
         gameStatus: signal?.game_status ?? null,
         snapPct: signal?.snap_pct ?? null,
         snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
@@ -231,10 +225,8 @@ export async function generateWeeklyRecommendations(params: {
         team: player.nfl_team ?? null,
         season: params.season,
         week: params.week,
-        practiceWed: signal?.practice_wed ?? null,
-        practiceThu: signal?.practice_thu ?? null,
-        practiceFri: signal?.practice_fri ?? null,
         gameStatus: signal?.game_status ?? null,
+        injuryNote: signal?.injury_note ?? null,
         snapPct: signal?.snap_pct ?? null,
         snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
         ambiguityReasons: ambiguity.reasons,
