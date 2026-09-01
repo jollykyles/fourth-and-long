@@ -130,7 +130,7 @@ export function useEspnRoster(
     if (!teamId) return;
     const resolvedTeamId = teamId;
 
-    // Gates the initial 8s loading-timeout/error only — does NOT stop
+    // Gates the initial loading-timeout/error only — does NOT stop
     // resolveFlags from running again later. espn-interceptor.content.ts
     // now polls ESPN's read endpoint on an interval (plus on tab-focus), so
     // more espn-roster messages keep arriving for the life of the page, not
@@ -138,12 +138,25 @@ export function useEspnRoster(
     // in full and replaces state — simplest way to guarantee what's shown
     // reflects whatever ESPN's own UI would show, including changes made
     // directly on ESPN rather than through this extension.
+    //
+    // 15s, not the original 8s: confirmed via a real repro that 8s was too
+    // tight specifically right after ConnectTeamPrompt.tsx's post-connect
+    // location.reload() — a full page reload (not a same-page tab switch)
+    // has to re-attach this content script AND wait for ESPN's own SPA to
+    // boot and fire its mRoster fetch before this hook ever gets a message
+    // to catch, and that easily exceeded 8s on a real run, showing a hard
+    // "couldn't find your roster" error moments before the real data
+    // arrived on its own. No real downside to waiting longer: RosterSection.tsx
+    // already shows a plain, calm "Loading…" for the whole error===null &&
+    // players===null window, not a spinner-adjacent guess — extending the
+    // window just means that stays up a bit longer instead of escalating
+    // to a scary, self-resolving error.
     let hasLoadedOnce = false;
     const timeout = setTimeout(() => {
       if (!hasLoadedOnce) {
         setError("Couldn't find your roster data. Try refreshing this page (Team → Roster).");
       }
-    }, 8000);
+    }, 15000);
 
     async function resolveFlags(roster: EspnParsedRoster) {
       const isFirstLoad = !hasLoadedOnce;
