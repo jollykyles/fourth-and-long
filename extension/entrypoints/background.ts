@@ -9,6 +9,7 @@ import {
   fetchDraftBoard,
   fetchSuggestions,
   fetchLeagueActivity,
+  fetchAutopilotActivity,
   fetchPlayerNews,
   fetchTeamSignalEvents,
   fetchDraftInsights,
@@ -219,6 +220,8 @@ async function handleBackgroundRequest(message: BackgroundRequest): Promise<unkn
       return fetchSuggestions(message.leagueId);
     case "backend:leagueActivity":
       return fetchLeagueActivity(message.leagueId);
+    case "backend:autopilotActivity":
+      return fetchAutopilotActivity(message.leagueId);
     case "backend:playerNews":
       return fetchPlayerNews(message.espnPlayerId);
     case "backend:teamSignalEvents":

@@ -4,6 +4,7 @@ import { withTimeout } from "@/lib/withTimeout";
 import { sendEspnTransaction, sendEspnUpdateBid } from "@/lib/espnWrite";
 import { WEB_APP_URL } from "@/lib/config";
 import { FreeAgentBrowser } from "@/components/sidebar/FreeAgentBrowser";
+import { AutopilotSummarySection } from "@/components/sidebar/AutopilotSummarySection";
 import type { SyncedRosterPlayer } from "@/lib/useEspnRoster";
 import type { DraftBoardEntry, WaiverSuggestion, IRSuggestion, SwapDecision, LeagueActivityEntry, EspnRecommendation, PlayerNewsItem, PlayerMatchup, MyLeague } from "@/lib/backendApi";
 import type { EmptyStarterSlot, EspnFreeAgent, EspnPendingTransaction } from "@/lib/espnParse";
@@ -532,6 +533,15 @@ export function SyncedRosterPlan({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {leagueId && teamId && <AutopilotBanner leagueId={leagueId} teamId={teamId} leagueName={leagueName} />}
+      {leagueId && teamId && (
+        <AutopilotSummarySection
+          leagueId={leagueId}
+          teamId={teamId}
+          waiverSuggestions={waiverSuggestions}
+          irSuggestions={irSuggestions}
+          swapDecisions={swapDecisions}
+        />
+      )}
 
       {swapError && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{swapError}</p>}
 

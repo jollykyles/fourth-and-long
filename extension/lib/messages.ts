@@ -30,6 +30,7 @@ export type BackgroundRequest =
   | { type: "backend:draftBoard"; season: string }
   | { type: "backend:suggestions"; leagueId: string }
   | { type: "backend:leagueActivity"; leagueId: string }
+  | { type: "backend:autopilotActivity"; leagueId: string }
   | { type: "backend:playerNews"; espnPlayerId: number }
   | { type: "backend:teamSignalEvents"; sleeperPlayerIds: string[]; season: string }
   | { type: "backend:logAuditEvent"; entry: AuditLogEntry }

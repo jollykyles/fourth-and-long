@@ -298,6 +298,24 @@ export async function fetchLeagueActivity(leagueId: string): Promise<{ entries: 
   return authedFetch(`/api/leagues/${leagueId}/activity?days=14`);
 }
 
+// Mirrors app/(app)/dashboard/page.tsx's AutopilotActivitySection exactly
+// — same underlying audit_log data, just consumed from the extension
+// instead of the dashboard (which previously had no equivalent at all,
+// see the "at a glance" backlog item this fills in).
+export interface AutopilotActivityEntry {
+  id: string;
+  action: string;
+  resultStatus: "success" | "error";
+  reason: string | null;
+  decisionCount: number | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export async function fetchAutopilotActivity(leagueId: string): Promise<{ entries: AutopilotActivityEntry[] }> {
+  return authedFetch(`/api/leagues/${leagueId}/autopilot-activity`);
+}
+
 export interface AuditLogEntry {
   actor: "user" | "autopilot";
   espnLeagueId: string;

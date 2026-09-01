@@ -1,0 +1,135 @@
+import { useEffect, useState } from "react";
+import { callBackground } from "@/lib/messages";
+import { withTimeout } from "@/lib/withTimeout";
+import type { AutopilotActivityEntry, MyLeague, WaiverSuggestion, IRSuggestion, SwapDecision } from "@/lib/backendApi";
+
+interface AutopilotSummarySectionProps {
+  leagueId: string;
+  teamId: number;
+  waiverSuggestions: WaiverSuggestion[] | null;
+  irSuggestions: IRSuggestion[] | null;
+  swapDecisions: SwapDecision[] | null;
+}
+
+// The "at a glance" view this codebase's own backlog flagged as missing
+// from the extension (the web dashboard's had a backward-looking
+// AutopilotActivitySection for a while — this is the first place either
+// app also shows what Auto-Pilot is CURRENTLY poised to do next). Pure
+// visibility only, on purpose: this reads the exact same real decisions
+// lib/autopilot/runAutopilotForLeague.ts's cron sweep would execute
+// (already fetched by the parent for the manual suggestion buttons below,
+// reused here rather than a second fetch), it just can't offer an
+// approve/cancel control on them — Auto-Pilot runs once daily with no
+// preview/hold window at all today, so "cancel before it happens" would
+// need a real product decision about introducing one, not just a UI
+// addition. That's a separate, still-open question.
+export function AutopilotSummarySection({ leagueId, teamId, waiverSuggestions, irSuggestions, swapDecisions }: AutopilotSummarySectionProps) {
+  const [myLeagues, setMyLeagues] = useState<MyLeague[] | null>(null);
+  const [activity, setActivity] = useState<AutopilotActivityEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    callBackground<{ leagues: MyLeague[] }>({ type: "backend:myLeagues" })
+      .then((data) => setMyLeagues(data.leagues))
+      .catch(() => setMyLeagues([]));
+  }, []);
+
+  const isAutopilotEnabled = (myLeagues ?? []).some(
+    (l) => l.platform === "espn" && l.espn_league_id === leagueId && l.espn_team_id === teamId && l.autopilot_enabled
+  );
+
+  useEffect(() => {
+    if (!isAutopilotEnabled) return;
+    withTimeout(
+      callBackground<{ entries: AutopilotActivityEntry[] }>({ type: "backend:autopilotActivity", leagueId }),
+      10000,
+      "Couldn't reach 4th & Long's servers."
+    )
+      .then((data) => setActivity(data.entries))
+      .catch((err) => setError(err instanceof Error ? err.message : "Something went wrong."));
+  }, [isAutopilotEnabled, leagueId]);
+
+  if (myLeagues === null || !isAutopilotEnabled) return null;
+
+  const upcoming = [
+    ...(swapDecisions ?? []).map((s) => `Swap in ${s.benchName} for ${s.starterName}`),
+    ...(irSuggestions ?? []).map((s) => `Move ${s.benchName} to IR`),
+    ...(waiverSuggestions ?? []).map((s) => `Claim ${s.addName}, drop ${s.dropName}`),
+  ];
+
+  return (
+    <section>
+      <h3 style={sectionHeaderStyle}>AUTO-PILOT</h3>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div>
+          <p style={cardLabelStyle}>Coming up next run</p>
+          {upcoming.length === 0 ? (
+            <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Nothing queued right now.</p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {upcoming.map((line, i) => (
+                <div key={i} style={cardStyle}>
+                  {line}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div>
+          <p style={cardLabelStyle}>Recent activity</p>
+          {error && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{error}</p>}
+          {!error && activity === null && <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading…</p>}
+          {!error && activity !== null && activity.length === 0 && (
+            <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Nothing yet — this fills in after Auto-Pilot's first run.</p>
+          )}
+          {!error && activity !== null && activity.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {activity.slice(0, 5).map((entry) => (
+                <div key={entry.id} style={cardStyle}>
+                  <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ color: entry.resultStatus === "error" ? "var(--accent-x)" : "var(--chalk)", fontWeight: 600 }}>
+                      {entry.action}
+                    </span>
+                    <span style={{ color: "var(--chalk-dim)", fontSize: 10, flexShrink: 0 }}>{formatTimestamp(entry.createdAt)}</span>
+                  </div>
+                  {entry.reason && <div style={{ color: "var(--chalk-dim)", fontSize: 11, marginTop: 2 }}>{entry.reason}</div>}
+                  {entry.errorMessage && <div style={{ color: "var(--accent-x)", fontSize: 11, marginTop: 2 }}>{entry.errorMessage}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const sectionHeaderStyle = {
+  font: "800 12px var(--font-display)",
+  letterSpacing: "0.05em",
+  color: "var(--accent-o)",
+  margin: "0 0 8px",
+} as const;
+
+const cardLabelStyle = {
+  color: "var(--chalk-dim)",
+  fontSize: 10.5,
+  letterSpacing: "0.03em",
+  textTransform: "uppercase" as const,
+  margin: "0 0 6px",
+};
+
+const cardStyle = {
+  padding: "9px 12px",
+  borderRadius: "var(--radius)",
+  background: "var(--board-raised)",
+  border: "1px solid var(--wire)",
+  fontSize: 12,
+  color: "var(--chalk)",
+};
+
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
