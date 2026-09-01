@@ -2056,7 +2056,10 @@ function PlayerRow({
                 {" "}
                 · {player.matchup.isHome ? "vs" : "@"} {player.matchup.opponentAbbr}
                 {player.matchup.rating && (
-                  <> ({player.matchup.rating.average.toFixed(1)} pts/gm allowed to {player.position}, rank #{player.matchup.rating.rank})</>
+                  <span title="ESPN's raw season-long average points allowed to this position — not adjusted for pace, opponent quality, or garbage time.">
+                    {" "}
+                    ({player.matchup.rating.average.toFixed(1)} pts/gm allowed to {player.position}, rank #{player.matchup.rating.rank})
+                  </span>
                 )}
               </>
             )}

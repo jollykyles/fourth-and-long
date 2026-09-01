@@ -915,7 +915,12 @@ function RosterPlayerRow({
             <>
               {" "}
               · {matchup.isHome ? "vs" : "@"} {matchup.opponentAbbr}
-              {matchup.rating && ` (${matchup.rating.average.toFixed(1)} pts/gm allowed to ${player.position}, rank #${matchup.rating.rank})`}
+              {matchup.rating && (
+                <span title="ESPN's raw season-long average points allowed to this position — not adjusted for pace, opponent quality, or garbage time.">
+                  {" "}
+                  ({matchup.rating.average.toFixed(1)} pts/gm allowed to {player.position}, rank #{matchup.rating.rank})
+                </span>
+              )}
             </>
           )}
         </span>
