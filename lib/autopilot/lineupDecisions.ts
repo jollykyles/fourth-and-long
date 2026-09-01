@@ -228,7 +228,25 @@ export function computeLineupDecisions(
   // effectively invisible to this engine, not just safe from being
   // benched. Bench-side exclusion happens once, below, rather than at
   // every one of bestBenchOption's several call sites.
-  protectedSleeperIds: Set<string> = new Set()
+  protectedSleeperIds: Set<string> = new Set(),
+  // False (default) for every existing caller. True for
+  // app/api/cron/autopilot-lineup-recheck/route.ts's hourly-on-game-days
+  // safety pass, which — unlike the once-daily decide pass — executes
+  // immediately with no review window (there's no time for one this close
+  // to kickoff). That's fine for a hard, factual trigger (cannotPlay,
+  // OUT/INJURY_RESERVE, onBye — nobody would rationally want those
+  // overridden), but NOT fine for the softer, judgment-call triggers
+  // (verdict "sit", a marginal projection edge) — a user could have
+  // explicitly cancelled exactly one of those hours earlier during the
+  // real review window, and this function has no memory of that
+  // cancellation, so re-running it unrestricted on an unchanged roster
+  // would just silently re-propose (and, for that caller, immediately
+  // re-execute) the very thing they said no to. urgentOnly narrows the
+  // swap trigger to only the hard signals, leaving `fill` (an empty slot
+  // is a strictly one-sided improvement, never a real judgment call) and
+  // `moveToIR` (gated on the factual INJURY_RESERVE status alone)
+  // unaffected either way.
+  urgentOnly: boolean = false
 ): { decisions: LineupDecision[]; holds: LineupHold[] } {
   const recommendations = new Map(recommendationsInput.map((r) => [r.sleeperPlayerId, r.verdict]));
   const ranks = buildRankLookup(draftBoardInput);
@@ -290,7 +308,11 @@ export function computeLineupDecisions(
       starter.projectedPoints !== null &&
       option.projectedPoints !== null &&
       option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
-    if (!(verdict === "sit" || cannotPlay || isOutInjury || starter.onBye || isProjectionUpgrade)) {
+    // urgentOnly drops the two judgment-call triggers (verdict "sit", a
+    // marginal projection edge) — see this function's own param comment
+    // for why an immediate-execute caller can't safely act on those.
+    const swapTriggered = urgentOnly ? cannotPlay || isOutInjury || starter.onBye : verdict === "sit" || cannotPlay || isOutInjury || starter.onBye || isProjectionUpgrade;
+    if (!swapTriggered) {
       // Same comparison the swap trigger above just failed, narrated
       // instead of discarded — this is the actual "why is McCaffrey still
       // in at RB1" case: a real bench alternative exists, but nothing about

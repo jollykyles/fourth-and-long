@@ -41,9 +41,26 @@ const KIND_BY_LINEUP_DECISION: Record<LineupDecision["kind"], "lineup_swap" | "l
 // giving a user who checks in during that window a real chance to see
 // what's about to happen and cancel it — see the "Protected players + a
 // real decide/hold/review/execute window" plan for the full design.
+//
+// options exist for a second real caller, app/api/cron/autopilot-
+// lineup-recheck/route.ts (added after a real gap was found: the single
+// morning decide/execute pass could leave a player started well past a
+// late-breaking OUT/inactive that only posts shortly before kickoff) —
+// computeWaivers: false skips the waiver side entirely (not time-sensitive
+// the same way, and re-running it hourly would just cost real ESPN API
+// calls for no benefit); holdHours: 0 means that pass's decisions are
+// immediately eligible for execute, since that caller executes right away
+// anyway (ignoreHoldWindow: true) but this keeps them pickup-able by the
+// next scheduled execute too, if that immediate call somehow fails;
+// urgentLineupOnly: true restricts the swap trigger to hard, factual
+// signals only (see lineupDecisions.ts's own param comment) — necessary
+// because that caller executes immediately with no review window, and a
+// softer judgment-call swap could otherwise silently re-fire something a
+// user explicitly cancelled during an earlier review window.
 export async function decideAutopilotForLeague(
   league: AutopilotLeagueRow,
-  admin: ReturnType<typeof createAdminClient>
+  admin: ReturnType<typeof createAdminClient>,
+  options: { computeWaivers?: boolean; holdHours?: number; urgentLineupOnly?: boolean } = {}
 ): Promise<AutopilotRunResult> {
   try {
     const entitled = await hasActiveAutopilot(league.user_id);
@@ -64,9 +81,12 @@ export async function decideAutopilotForLeague(
       seasonYear: Number(league.season),
       espnTeamId: league.espn_team_id,
       auth,
+      computeWaivers: options.computeWaivers ?? true,
+      urgentLineupOnly: options.urgentLineupOnly ?? false,
     });
 
-    const executeAfter = new Date(Date.now() + DECIDE_HOLD_HOURS * 60 * 60 * 1000).toISOString();
+    const holdHours = options.holdHours ?? DECIDE_HOLD_HOURS;
+    const executeAfter = new Date(Date.now() + holdHours * 60 * 60 * 1000).toISOString();
     const rows: Array<{
       league_id: string;
       user_id: string;
