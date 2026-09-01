@@ -10,7 +10,7 @@ import { resolveOnBye, buildPlayerMatchup, type PlayerMatchup } from "@/lib/espn
 import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision, type LineupHold } from "@/lib/autopilot/lineupDecisions";
-import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision } from "@/lib/autopilot/waiverDecisions";
+import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision, type DepthChartPlayer } from "@/lib/autopilot/waiverDecisions";
 
 // Same-position-only, mirrors SINGLE_POSITION_LINEUP_SLOTS in lib/espn/
 // client.ts and FREE_AGENT_POSITIONS in the dashboard — FLEX (23)
@@ -137,6 +137,7 @@ export async function computeTeamDecisions(params: {
     sleeperPlayerId: p.position === "D/ST" ? (p.team ?? null) : p.team ? lookupByNameTeam(nameTeamIndex, p.name, p.team) : null,
     name: p.name,
     position: p.position,
+    team: p.team,
     lineupSlotId: p.lineupSlotId,
     isStarter: p.isStarter,
     injuryStatus: p.injuryStatus,
@@ -208,11 +209,27 @@ export async function computeTeamDecisions(params: {
     );
   }
 
+  // Only QB/RB/TE (see lib/espn/depthCharts.ts), scoped to this roster's
+  // own teams — the only ones a handcuff check could ever need. Keyed
+  // "team|position" to match findHandcuffMatch's lookup exactly.
+  const { data: depthChartRows } = teams.length
+    ? await admin.from("team_depth_charts").select("nfl_team, position, espn_player_id, depth_rank").in("nfl_team", teams)
+    : { data: [] };
+  const depthChartsByTeamPosition = new Map<string, DepthChartPlayer[]>();
+  for (const row of depthChartRows ?? []) {
+    const key = `${row.nfl_team}|${row.position}`;
+    const existing = depthChartsByTeamPosition.get(key) ?? [];
+    existing.push({ espnPlayerId: row.espn_player_id, depthRank: row.depth_rank });
+    depthChartsByTeamPosition.set(key, existing);
+  }
+
   const waiverDecisions = computeWaiverDecisions(
     roster.filter((p) => !p.isStarter),
     freeAgentsByPosition,
     recommendations,
-    draftBoard
+    draftBoard,
+    roster.filter((p) => p.isStarter),
+    depthChartsByTeamPosition
   );
 
   // Best-effort, same discipline as schedules/positionAgainstOpponent above

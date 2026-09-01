@@ -15,6 +15,7 @@ function player(overrides: Partial<DecisionRosterPlayer> = {}): DecisionRosterPl
     sleeperPlayerId: `sleeper-${id}`,
     name: `Player ${id}`,
     position: "RB",
+    team: null,
     lineupSlotId: 2,
     isStarter: true,
     injuryStatus: null,

@@ -48,11 +48,23 @@ export interface WaiverDecision {
   // doesn't need to re-derive ranks from the draft board a second time —
   // dropRank null means the drop candidate wasn't ranked at all, i.e. the
   // largest possible improvement. addRank null means the add itself has no
-  // preseason draft-board rank either — only possible via the
-  // trending-pickup fallback below (ownership%, not rank, is why it was
-  // picked), and only ever paired with a null dropRank.
+  // preseason draft-board rank either — possible via the trending-pickup
+  // fallback (ownership%, not rank, is why it was picked) or the handcuff
+  // override below (a real backup is often an unranked deep-bench player),
+  // and only ever paired with a null dropRank for the trending case —
+  // the handcuff override can pair with a ranked dropRank too.
   addRank: number | null;
   dropRank: number | null;
+}
+
+// A team's real depth-chart order at one position (lib/espn/depthCharts.ts
+// — QB/RB/TE only, see that file's own comment on why WR is excluded).
+// Kept as a minimal local shape rather than importing the ESPN client
+// module's type, so this file's "pure logic, no DB/ESPN calls" claim
+// stays literally true.
+export interface DepthChartPlayer {
+  espnPlayerId: number;
+  depthRank: number;
 }
 
 // A free agent's real, current league-wide ownership% — used only as a
@@ -67,11 +79,63 @@ export interface WaiverDecision {
 // spot for a real trending pickup).
 const MIN_TRENDING_OWNERSHIP_PCT = 15;
 
+// A "handcuff" — the real backup directly behind a roster starter, per
+// that team's own depth chart — only overrides the normal rank-based pick
+// when the starter's injury is serious enough that the backup has a real
+// chance of meaningful volume this week. "Questionable" alone is too
+// often a coin-flip (the starter frequently still plays) to justify
+// spending a roster spot + FAAB on a specific handcuff over a genuinely
+// better-ranked free agent; OUT/INJURY_RESERVE/DOUBTFUL is the real,
+// serious tier worth overriding for. This mirrors real fantasy strategy —
+// direct handcuffs are valuable specifically because they protect an
+// existing investment with near-certain added opportunity, which a
+// generically higher-ranked stranger on an unrelated team doesn't offer —
+// while staying disciplined about when that's actually true.
+const HANDCUFF_TRIGGER_STATUSES = new Set(["OUT", "INJURY_RESERVE", "DOUBTFUL"]);
+
+interface HandcuffMatch {
+  fa: FreeAgentCandidate;
+  starterName: string;
+  starterInjuryStatus: string;
+}
+
+// Only reached for a position lib/espn/depthCharts.ts actually tracks
+// (QB/RB/TE — see that file's own comment on why WR isn't). Takes the
+// FIRST injured starter with a real depth-chart-backed backup available
+// as a free agent; a roster with two simultaneously hurt starters at the
+// same position is rare enough that picking one deterministically (rather
+// than trying to rank between them) is a reasonable simplification.
+function findHandcuffMatch(
+  position: string,
+  starters: DecisionRosterPlayer[],
+  freeAgents: FreeAgentCandidate[],
+  depthChartsByTeamPosition: Map<string, DepthChartPlayer[]>
+): HandcuffMatch | null {
+  const injuredStarters = starters.filter(
+    (s) => s.position === position && s.team && s.injuryStatus !== null && HANDCUFF_TRIGGER_STATUSES.has(s.injuryStatus)
+  );
+
+  for (const starter of injuredStarters) {
+    const depthChart = depthChartsByTeamPosition.get(`${starter.team}|${position}`);
+    if (!depthChart) continue;
+    const starterEntry = depthChart.find((d) => d.espnPlayerId === starter.espnPlayerId);
+    if (!starterEntry) continue;
+    const backupEntry = depthChart.find((d) => d.depthRank === starterEntry.depthRank + 1);
+    if (!backupEntry) continue;
+    const fa = freeAgents.find((f) => f.espnPlayerId === backupEntry.espnPlayerId);
+    if (!fa) continue;
+    return { fa, starterName: starter.name, starterInjuryStatus: starter.injuryStatus as string };
+  }
+  return null;
+}
+
 export function computeWaiverDecisions(
   bench: DecisionRosterPlayer[],
   freeAgentsByPosition: Map<string, FreeAgentCandidate[]>,
   recommendationsInput: WeeklyRecommendation[],
-  draftBoardInput: DraftBoardRank[]
+  draftBoardInput: DraftBoardRank[],
+  starters: DecisionRosterPlayer[] = [],
+  depthChartsByTeamPosition: Map<string, DepthChartPlayer[]> = new Map()
 ): WaiverDecision[] {
   const recommendations = new Map(recommendationsInput.map((r) => [r.sleeperPlayerId, r.verdict]));
   const ranks = buildRankLookup(draftBoardInput);
@@ -102,10 +166,22 @@ export function computeWaiverDecisions(
     let bestFreeAgent: { fa: FreeAgentCandidate; rank: number | null } | undefined = rankedFreeAgent;
     let reason: string | null = null;
 
-    // Trending-pickup fallback: only reached when this position has no
-    // ranked free agent at all AND the drop candidate is itself unranked —
-    // see MIN_TRENDING_OWNERSHIP_PCT's comment for why this stays this
-    // narrow.
+    // Handcuff override — takes priority over the rank-based pick above
+    // when it fires (see HANDCUFF_TRIGGER_STATUSES's comment for the real
+    // strategy reasoning). Checked before the trending fallback below:
+    // a real, depth-chart-confirmed handcuff to an actually-hurt starter
+    // is a higher-confidence signal than a merely-trending ownership%.
+    const handcuff = findHandcuffMatch(position, starters, freeAgentsByPosition.get(position) ?? [], depthChartsByTeamPosition);
+    if (handcuff) {
+      const handcuffRank = handcuff.fa.sleeperPlayerId ? (ranks.bySleeperId.get(handcuff.fa.sleeperPlayerId) ?? null) : null;
+      bestFreeAgent = { fa: handcuff.fa, rank: handcuffRank };
+      reason = `${handcuff.starterName} is ${handcuff.starterInjuryStatus.toLowerCase().replace("_", " ")} — this free agent is their direct backup on the real depth chart, a higher-confidence pickup than the generic best-ranked option at ${position}.`;
+    }
+
+    // Trending-pickup fallback: only reached when there's no handcuff
+    // override and no ranked free agent at all, AND the drop candidate is
+    // itself unranked — see MIN_TRENDING_OWNERSHIP_PCT's comment for why
+    // this stays this narrow.
     if (!bestFreeAgent && dropCandidate.rank === null) {
       const trending = (freeAgentsByPosition.get(position) ?? [])
         .filter((fa) => fa.percentOwned >= MIN_TRENDING_OWNERSHIP_PCT)
@@ -117,7 +193,10 @@ export function computeWaiverDecisions(
     }
 
     if (!bestFreeAgent) continue;
-    if (dropCandidate.rank !== null && bestFreeAgent.rank !== null && bestFreeAgent.rank >= dropCandidate.rank) continue;
+    // A handcuff override deliberately bypasses this rank comparison — the
+    // whole point (per HANDCUFF_TRIGGER_STATUSES's comment) is that it can
+    // beat a better-ranked stranger, not just a worse one.
+    if (!handcuff && dropCandidate.rank !== null && bestFreeAgent.rank !== null && bestFreeAgent.rank >= dropCandidate.rank) continue;
 
     decisions.push({
       addEspnPlayerId: bestFreeAgent.fa.espnPlayerId,

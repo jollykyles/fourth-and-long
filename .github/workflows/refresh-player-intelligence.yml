@@ -35,3 +35,9 @@ jobs:
           curl --fail --show-error --max-time 90 \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             "https://4thandlong.gg/api/cron/refresh-player-intelligence"
+
+      - name: Refresh team depth charts
+        run: |
+          curl --fail --show-error --max-time 60 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/refresh-depth-charts"
