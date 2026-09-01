@@ -36,6 +36,7 @@ export interface MyLeague {
   id: string;
   platform: "sleeper" | "espn";
   league_name: string;
+  team_name: string | null;
   season: string;
   espn_league_id: string | null;
   espn_team_id: number | null;
