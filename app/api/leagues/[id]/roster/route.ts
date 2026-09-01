@@ -111,6 +111,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     // downstream that reads this flag.
     let isFaabLeague = true;
     let positionContention: Record<string, PositionContention> = {};
+    let draftDate: number | null = null;
 
     if (league.platform === "sleeper") {
       const [rosters, allPlayers] = await Promise.all([
@@ -159,6 +160,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       leagueSize = detailed.leagueSize;
       isFaabLeague = detailed.isFaabLeague;
       positionContention = detailed.positionContention;
+      draftDate = detailed.draftDate;
 
       await syncLeagueSettingsIfStale(
         admin,
@@ -244,6 +246,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       leagueSize,
       isFaabLeague,
       positionContention,
+      draftDate,
     // Live, per-user, rapidly-changing ESPN state (a cancelled or newly-
     // submitted waiver claim should be reflected on the very next fetch,
     // not until a hard page refresh) — never safe to cache at any layer.

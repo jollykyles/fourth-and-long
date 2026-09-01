@@ -58,6 +58,9 @@ interface RosterResponse {
   leagueSize: number | null;
   isFaabLeague: boolean;
   positionContention: Record<string, PositionContention>;
+  // Epoch ms — null once the draft has actually happened, not just
+  // whenever picks last changed (see lib/espn/client.ts's draftDate).
+  draftDate: number | null;
 }
 
 // ESPN never exposes what any other team has actually queued on waivers
@@ -111,6 +114,16 @@ function formatProcessDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function formatDraftDate(epochMs: number): string {
+  return new Date(epochMs).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 // Matches GET /api/extension/draft-board's board[] entries — that route
@@ -820,6 +833,11 @@ function DashboardContent() {
           active, not a second control for the same job. */}
       {activeLeague && (
         <header className="flex items-center justify-end gap-2 border-b border-wire bg-board-deep/90 px-6 py-3">
+          {roster?.draftDate && (
+            <span className="rounded-full bg-accent/15 px-2.5 py-1.5 text-xs font-medium text-accent">
+              Draft: {formatDraftDate(roster.draftDate)}
+            </span>
+          )}
           <span className="text-sm font-medium text-chalk">{activeLeague.team_name ?? activeLeague.league_name}</span>
           {activeLeague.team_name && <span className="text-sm text-chalk-dim">· {activeLeague.league_name}</span>}
           <span className="rounded-full bg-board-raised px-2.5 py-1.5 text-xs font-medium text-chalk-dim">

@@ -136,6 +136,9 @@ export async function fetchLeagueRoster(leagueId: string): Promise<{
   signalsSeason: string | null;
   signalsWeek: number | null;
   signalsSeasonType: string | null;
+  // Epoch ms — null once the draft has actually happened or none is
+  // scheduled yet. ESPN-only, always null for a Sleeper league.
+  draftDate: number | null;
 }> {
   return authedFetch(`/api/leagues/${leagueId}/roster`);
 }

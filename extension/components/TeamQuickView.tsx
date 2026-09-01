@@ -5,6 +5,7 @@ import type { MyLeague, LeagueRosterPlayer } from "@/lib/backendApi";
 interface RosterResponse {
   leagueName: string;
   players: LeagueRosterPlayer[];
+  draftDate: number | null;
 }
 
 // team_name is only populated once a real ESPN/Sleeper roster sync has run
@@ -13,6 +14,16 @@ interface RosterResponse {
 function teamOptionLabel(l: MyLeague): string {
   const league = `${l.league_name.trim()} (${l.season})`;
   return l.team_name ? `${l.team_name.trim()} · ${league}` : league;
+}
+
+function formatDraftDate(epochMs: number): string {
+  return new Date(epochMs).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 // Lets you check your team from any tab — Sheets, Docs, wherever, not just
@@ -81,6 +92,9 @@ export function TeamQuickView() {
 
       {error && <p style={{ color: "var(--accent-x)", fontSize: 12, margin: 0 }}>{error}</p>}
       {!error && !roster && <p style={{ color: "var(--chalk-dim)", fontSize: 12, margin: 0 }}>Loading roster…</p>}
+      {roster?.draftDate && (
+        <p style={{ color: "var(--accent-o)", fontSize: 11.5, margin: 0 }}>Draft: {formatDraftDate(roster.draftDate)}</p>
+      )}
 
       {roster && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
