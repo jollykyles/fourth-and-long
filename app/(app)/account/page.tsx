@@ -5,11 +5,10 @@ import { createClient } from "@/lib/supabase/client";
 import { IconSpinner } from "@/components/icons";
 
 // Landing spot for "edit profile"-type actions the account dropdown links
-// to — password change and billing, the two things a signed-in user might
-// actually need to change about their own account. Deliberately not
-// email/name editing: this project has no profile fields beyond what
-// Supabase auth itself owns (email, password), so there's nothing else
-// real to build a form for yet.
+// to — password, billing, and digest-email preference, the things a
+// signed-in user might actually need to change about their own account.
+// Deliberately not email/name editing: this project has no other profile
+// fields beyond what Supabase auth itself owns (email, password).
 export default function AccountPage() {
   const [email, setEmail] = useState<string | null>(null);
 
@@ -25,8 +24,66 @@ export default function AccountPage() {
         {email && <p className="mt-1 text-sm text-chalk-dim">{email}</p>}
       </div>
       <BillingSection />
+      <NotificationsSection />
       <PasswordSection />
     </main>
+  );
+}
+
+function NotificationsSection() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const supabase = createClient();
+    supabase.auth.getUser().then(async ({ data }) => {
+      if (!data.user) return;
+      const { data: profile } = await supabase.from("profiles").select("digest_emails_enabled").eq("id", data.user.id).single();
+      setEnabled(profile?.digest_emails_enabled ?? true);
+    });
+  }, []);
+
+  async function toggle() {
+    if (enabled === null) return;
+    const next = !enabled;
+    setStatus("saving");
+    setError(null);
+    const supabase = createClient();
+    const { data } = await supabase.auth.getUser();
+    if (!data.user) return;
+    const { error: updateError } = await supabase.from("profiles").update({ digest_emails_enabled: next }).eq("id", data.user.id);
+    if (updateError) {
+      setStatus("error");
+      setError(updateError.message);
+      return;
+    }
+    setEnabled(next);
+    setStatus("idle");
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-card-lg border border-wire bg-board-raised/50 p-5">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Notifications</h2>
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm text-chalk-dim">
+          A daily email summarizing what Auto-Pilot did across your leagues — only sent on days it actually did
+          something.
+        </p>
+        <button
+          onClick={toggle}
+          disabled={enabled === null || status === "saving"}
+          role="switch"
+          aria-checked={enabled ?? false}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${enabled ? "bg-accent" : "bg-wire"}`}
+        >
+          <span
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-board-deep transition-transform ${enabled ? "translate-x-5" : "translate-x-0.5"}`}
+          />
+        </button>
+      </div>
+      {status === "error" && error && <p className="text-sm text-accent-x">{error}</p>}
+    </section>
   );
 }
 

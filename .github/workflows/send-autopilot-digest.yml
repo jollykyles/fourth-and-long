@@ -1,0 +1,24 @@
+name: Send Auto-Pilot digest
+
+# Calls app/api/cron/send-autopilot-digest, which emails each user (via
+# Resend) a summary of what Auto-Pilot actually did across their leagues
+# in the last 24 hours — silent when nothing happened, no email at all.
+#
+# Scheduled 20 minutes after autopilot-run's own Vercel-native cron slot
+# (vercel.json, 0 12 * * *) so the digest reflects the sweep that just ran
+# rather than yesterday's. Not on Vercel's native cron itself since that
+# slot is already spoken for by autopilot-run.
+on:
+  schedule:
+    - cron: "20 12 * * *"
+  workflow_dispatch: {} # manual "Run workflow" button, for testing
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call send-autopilot-digest
+        run: |
+          curl --fail --show-error --max-time 30 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/send-autopilot-digest"
