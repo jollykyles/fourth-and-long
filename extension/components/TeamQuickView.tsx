@@ -7,6 +7,14 @@ interface RosterResponse {
   players: LeagueRosterPlayer[];
 }
 
+// team_name is only populated once a real ESPN/Sleeper roster sync has run
+// for this league — falls back to the league name alone until then, same
+// convention as the web dashboard's TeamSwitcher.tsx.
+function teamOptionLabel(l: MyLeague): string {
+  const league = `${l.league_name.trim()} (${l.season})`;
+  return l.team_name ? `${l.team_name.trim()} · ${league}` : league;
+}
+
 // Lets you check your team from any tab — Sheets, Docs, wherever, not just
 // while actually on the ESPN roster page — since this reads from the same
 // backend the web dashboard uses (GET /api/leagues/[id]/roster) instead of
@@ -61,13 +69,13 @@ export function TeamQuickView() {
         >
           {leagues.map((l) => (
             <option key={l.id} value={l.id}>
-              {l.league_name.trim()} ({l.season})
+              {teamOptionLabel(l)}
             </option>
           ))}
         </select>
       ) : (
         <span style={{ fontSize: 11, color: "var(--chalk-dim)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-          {leagues[0]?.league_name.trim()}
+          {leagues[0] ? teamOptionLabel(leagues[0]) : ""}
         </span>
       )}
 
