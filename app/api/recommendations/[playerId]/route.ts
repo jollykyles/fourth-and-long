@@ -60,6 +60,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     espnPlayerId !== null && Number.isFinite(espnPlayerId) ? await getNewsFingerprints([espnPlayerId]) : new Map();
   const news = espnPlayerId !== null ? newsFingerprints.get(espnPlayerId) : undefined;
 
+  // Prior week's usage — see ambiguity.ts's own comment on why this is a
+  // separate fetch from snap_pct_prev_avg's intra-week trailing average.
+  const { data: prevWeekUsageRow } =
+    week > 1
+      ? await admin
+          .from("player_weekly_signals")
+          .select("targets, redzone_touches")
+          .eq("sleeper_player_id", playerId)
+          .eq("season", season)
+          .eq("season_type", seasonType)
+          .eq("week", week - 1)
+          .maybeSingle()
+      : { data: null };
+
   const ambiguity = scorePlayerAmbiguity({
     playerId,
     position: signalRow.players?.position ?? "",
@@ -67,6 +81,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     snapPct: signalRow.snap_pct,
     snapPctPrevAvg: signalRow.snap_pct_prev_avg,
     recentNewsHeadline: news?.headline ?? null,
+    targets: signalRow.targets,
+    targetsPrevWeek: prevWeekUsageRow?.targets ?? null,
+    redzoneTouches: signalRow.redzone_touches,
+    redzoneTouchesPrevWeek: prevWeekUsageRow?.redzone_touches ?? null,
   });
 
   if (!ambiguity.isCloseCall) {
@@ -123,6 +141,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
       injuryNote: signalRow.injury_note,
       snapPct: signalRow.snap_pct,
       snapPctPrevAvg: signalRow.snap_pct_prev_avg,
+      targets: signalRow.targets,
+      targetsPrevWeek: prevWeekUsageRow?.targets ?? null,
+      redzoneTouches: signalRow.redzone_touches,
+      redzoneTouchesPrevWeek: prevWeekUsageRow?.redzone_touches ?? null,
       ambiguityReasons: ambiguity.reasons,
       recentNews,
       spread: oddsRow?.spread ?? null,

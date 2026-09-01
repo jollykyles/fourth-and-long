@@ -59,6 +59,14 @@ async function refreshDecisionInputs(): Promise<void> {
       seasonYear: Number(nflState.season),
       seasonType,
       week: nflState.week,
+      // Real target/red-zone-usage stats (lib/signals/usageStats.ts) —
+      // the SAME Sportradar env vars preseasonStats.ts already uses for
+      // its own, separate schedule/statistics endpoint family (confirmed
+      // live: unlike the injuries product, this trial key does have real
+      // access to it). Genuinely optional here: refreshWeeklySignals
+      // degrades gracefully to skipping usage stats if either is unset.
+      sportradarApiKey: process.env.SPORTRADAR_API_KEY,
+      sportradarAccessLevel: process.env.SPORTRADAR_ACCESS_LEVEL as "trial" | "production" | undefined,
     });
   } catch (err) {
     console.error("autopilot-run: signals refresh failed", err);

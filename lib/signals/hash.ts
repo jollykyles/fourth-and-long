@@ -14,6 +14,11 @@ export interface CanonicalSignalInput {
   injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
+  // Real target/red-zone-touch counts (lib/signals/usageStats.ts) —
+  // included so a genuine week-over-week usage swing re-triggers Claude,
+  // same reasoning as snapPct above.
+  targets: number | null;
+  redzoneTouches: number | null;
 }
 
 export function computeSignalHash(input: CanonicalSignalInput): string {
@@ -25,6 +30,8 @@ export function computeSignalHash(input: CanonicalSignalInput): string {
     ["injuryNote", input.injuryNote],
     ["snapPct", roundOrNull(input.snapPct)],
     ["snapPctPrevAvg", roundOrNull(input.snapPctPrevAvg)],
+    ["targets", input.targets],
+    ["redzoneTouches", input.redzoneTouches],
   ]
     .map(([key, value]) => `${key}=${value ?? "null"}`)
     .join("|");

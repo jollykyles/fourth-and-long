@@ -66,6 +66,28 @@ describe("scorePlayerAmbiguity", () => {
     );
     expect(result.reasons).toHaveLength(3);
   });
+
+  it("triggers on a real week-over-week target swing", () => {
+    const result = scorePlayerAmbiguity(baseInput({ targets: 9, targetsPrevWeek: 3 }));
+    expect(result.isCloseCall).toBe(true);
+    expect(result.reasons[0]).toContain("Targets moved 3 → 9");
+  });
+
+  it("does not trigger on a small target move", () => {
+    const result = scorePlayerAmbiguity(baseInput({ targets: 5, targetsPrevWeek: 3 }));
+    expect(result.isCloseCall).toBe(false);
+  });
+
+  it("triggers on a real red-zone-touch swing", () => {
+    const result = scorePlayerAmbiguity(baseInput({ redzoneTouches: 3, redzoneTouchesPrevWeek: 0 }));
+    expect(result.isCloseCall).toBe(true);
+    expect(result.reasons[0]).toContain("Red-zone touches moved 0 → 3");
+  });
+
+  it("does not trigger on usage swings when either week is missing", () => {
+    const result = scorePlayerAmbiguity(baseInput({ targets: 9, targetsPrevWeek: null }));
+    expect(result.isCloseCall).toBe(false);
+  });
 });
 
 describe("findRosterTimeshares", () => {

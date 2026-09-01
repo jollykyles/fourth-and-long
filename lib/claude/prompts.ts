@@ -23,6 +23,14 @@ How to read the signals you're given:
 - snapPct / snapPctPrevAvg: this week's offensive snap share vs. the
   player's trailing 3-game average. A swing here can mean a role change
   (bigger or smaller role) independent of any injury.
+- targets / targetsPrevWeek, redzoneTouches / redzoneTouchesPrevWeek (when
+  present): real target and red-zone-touch counts from this player's most
+  recent game vs. the week before. These are much stronger role signals
+  than snap share alone — a WR can hold 90% of snaps as a decoy or as the
+  clear first read, and only target/red-zone volume tells you which. A
+  real jump with no corresponding injury/news explanation is itself
+  notable (an emerging role, a shifted game plan); a real drop can mean
+  the opposite even if snaps stayed flat (more of a blocking/decoy role).
 - spread / gameTotal (when present): DraftKings' own market lines for this
   player's game. spread is relative to THIS player's team — negative means
   their team is favored, positive means underdog, and the number is the
@@ -85,6 +93,14 @@ export interface PlayerSignalContext {
   injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
+  // Real per-game counts (lib/signals/usageStats.ts), this week's most
+  // recent completed game vs. the prior week's. Null on either side when
+  // that week's data isn't available yet (bye, hasn't played, or no
+  // Sportradar match).
+  targets: number | null;
+  targetsPrevWeek: number | null;
+  redzoneTouches: number | null;
+  redzoneTouchesPrevWeek: number | null;
   ambiguityReasons: string[];
   // A real, recent ESPN news headline + story text (lib/signals/
   // newsFingerprint.ts), or null when there's none / this player isn't
@@ -123,6 +139,7 @@ Week ${ctx.week}, ${ctx.season} season
 Game status: ${ctx.gameStatus ?? "none listed"}
 Injury note: ${ctx.injuryNote ?? "none"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
+Usage: ${ctx.targets ?? "—"} targets (prev week ${ctx.targetsPrevWeek ?? "—"}), ${ctx.redzoneTouches ?? "—"} red-zone touches (prev week ${ctx.redzoneTouchesPrevWeek ?? "—"})
 Vegas: ${oddsLine}
 Weather: ${weatherLine}
 Recent news: ${ctx.recentNews ?? "none"}

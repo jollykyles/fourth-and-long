@@ -9,13 +9,23 @@ import type { GameStatus } from "@/lib/signals/ambiguity";
 // what counts as meaningful.
 const SNAP_SHARE_SWING_THRESHOLD = 0.15;
 
-export type SignalMetric = "game_status" | "injury_note" | "snap_pct" | "close_call";
+export type SignalMetric = "game_status" | "injury_note" | "snap_pct" | "targets" | "redzone_touches" | "close_call";
 
 export interface SignalSnapshot {
   gameStatus: GameStatus;
   injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
+  // Real per-game counts (lib/signals/usageStats.ts) — set once per week
+  // (when that week's games finish) and typically stable for the rest of
+  // the week, so a change here usually means Sportradar issued a
+  // corrected box score, not a role change. The real week-over-week role-
+  // change check lives in ambiguity.ts instead, compared against the
+  // PRIOR week's row at read time (lib/recommendations/generate.ts) — a
+  // fundamentally different comparison than this file's "did it change
+  // since the last refresh THIS week" diffing.
+  targets: number | null;
+  redzoneTouches: number | null;
 }
 
 interface SignalEventRow {
@@ -60,6 +70,12 @@ export function diffSignalEvents(
 
   logIfChanged("game_status", previous.gameStatus, current.gameStatus);
   logIfChanged("injury_note", previous.injuryNote, current.injuryNote);
+  logIfChanged("targets", previous.targets === null ? null : String(previous.targets), current.targets === null ? null : String(current.targets));
+  logIfChanged(
+    "redzone_touches",
+    previous.redzoneTouches === null ? null : String(previous.redzoneTouches),
+    current.redzoneTouches === null ? null : String(current.redzoneTouches)
+  );
 
   if (
     previous.snapPct !== null &&
