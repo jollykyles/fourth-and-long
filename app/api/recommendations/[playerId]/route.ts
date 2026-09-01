@@ -76,6 +76,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
     return NextResponse.json({ recommendation: null, isCloseCall: false });
   }
 
+  const nflTeam = signalRow.players?.nfl_team ?? null;
+  const { data: oddsRow } = nflTeam
+    ? await admin
+        .from("team_week_odds")
+        .select("spread, total")
+        .eq("season", season)
+        .eq("season_type", seasonType)
+        .eq("week", week)
+        .eq("nfl_team", nflTeam)
+        .maybeSingle()
+    : { data: null };
+
   const newsFingerprint = news?.fingerprint ?? null;
   let existingQuery = admin
     .from("recommendations")
@@ -108,6 +120,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ playerId
       snapPctPrevAvg: signalRow.snap_pct_prev_avg,
       ambiguityReasons: ambiguity.reasons,
       recentNews,
+      spread: oddsRow?.spread ?? null,
+      gameTotal: oddsRow?.total ?? null,
     });
 
     const { data: inserted, error: insertErr } = await admin

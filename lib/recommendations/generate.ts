@@ -16,6 +16,12 @@ interface PlayerRow {
   espn_player_id: number | null;
 }
 
+interface OddsRow {
+  nfl_team: string;
+  spread: number | null;
+  total: number | null;
+}
+
 interface SignalRow {
   sleeper_player_id: string;
   practice_wed: AmbiguityInput["practiceWed"];
@@ -140,6 +146,23 @@ export async function generateWeeklyRecommendations(params: {
   );
   const signalsByPlayer = new Map(signalRows.map((r) => [r.sleeper_player_id, r]));
 
+  // DraftKings spreads/totals (lib/odds/refreshOdds.ts) — game-script
+  // context, not part of the signal_hash cache key. A line moving mid-week
+  // won't by itself trigger a fresh Claude look; in practice a real line
+  // move (injury news, a starter ruled out) usually comes with a
+  // corresponding signal/news change that already would. Accepted as a
+  // known rough edge rather than complicating the cache key for it.
+  const oddsRows = await fetchAllPages<OddsRow>((offset) =>
+    admin
+      .from("team_week_odds")
+      .select("nfl_team, spread, total")
+      .eq("season", params.season)
+      .eq("season_type", seasonType)
+      .eq("week", params.week)
+      .range(offset, offset + PAGE_SIZE - 1)
+  );
+  const oddsByTeam = new Map(oddsRows.map((r) => [r.nfl_team, r]));
+
   // A player with no Sportradar injury-report presence at all (the common
   // case — most players are never on it) gets no player_weekly_signals
   // row, not a blocker to grading them: falls back to an all-null signal
@@ -149,6 +172,7 @@ export async function generateWeeklyRecommendations(params: {
   const candidates = players.map((p) => {
     const signal = signalsByPlayer.get(p.sleeper_player_id) ?? null;
     const news = p.espn_player_id !== null ? newsFingerprints.get(p.espn_player_id) : undefined;
+    const odds = p.nfl_team !== null ? oddsByTeam.get(p.nfl_team) : undefined;
     const signalHash =
       signal?.signal_hash ??
       computeSignalHash({ practiceWed: null, practiceThu: null, practiceFri: null, gameStatus: null, snapPct: null, snapPctPrevAvg: null });
@@ -158,6 +182,8 @@ export async function generateWeeklyRecommendations(params: {
       signalHash,
       newsFingerprint: news?.fingerprint ?? null,
       recentNews: news ? `${news.headline}${news.story ? ` ${news.story}` : ""}` : null,
+      spread: odds?.spread ?? null,
+      gameTotal: odds?.total ?? null,
       ambiguity: scorePlayerAmbiguity({
         playerId: p.sleeper_player_id,
         position: p.position ?? "",
@@ -197,7 +223,7 @@ export async function generateWeeklyRecommendations(params: {
 
   let generated = 0;
   let errors = 0;
-  await mapWithConcurrency(bounded, CLAUDE_CONCURRENCY, async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews }) => {
+  await mapWithConcurrency(bounded, CLAUDE_CONCURRENCY, async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews, spread, gameTotal }) => {
     try {
       const result = await generateRecommendation({
         playerName: player.full_name ?? player.sleeper_player_id,
@@ -213,6 +239,8 @@ export async function generateWeeklyRecommendations(params: {
         snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
         ambiguityReasons: ambiguity.reasons,
         recentNews,
+        spread,
+        gameTotal,
       });
 
       const { error: insertErr } = await admin.from("recommendations").insert({
