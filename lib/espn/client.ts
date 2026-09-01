@@ -186,7 +186,18 @@ interface EspnLeagueResponse {
       // exists.
       acquisitionType?: string;
     };
+    // Confirmed via a real mDraftDetail capture on a real, not-yet-drafted
+    // league — `date` (epoch ms) matched the commissioner-set draft time
+    // exactly. Present alongside draftDetail below on the same response,
+    // not a separate view despite the "mDraftDetail" view name suggesting
+    // draftDetail alone.
+    draftSettings?: { date?: number };
   };
+  // Same mDraftDetail view as draftSettings above. `drafted` gates whether
+  // draftSettings.date is still meaningful to show — once true, `date` is
+  // just whenever the draft happened to start, not a future date to
+  // surface to the user.
+  draftDetail?: { drafted?: boolean };
   teams: EspnTeam[];
 }
 
@@ -446,6 +457,10 @@ export interface EspnTeamRosterDetailed {
   scoringPeriodId: number;
   emptyStarterSlots: EmptyStarterSlot[];
   settings: EspnLeagueSettingsSummary;
+  // Epoch ms of the commissioner-scheduled draft — null once the draft has
+  // actually happened (see draftDetail.drafted) or if no date's been set
+  // yet, not just whenever picks[] last changed.
+  draftDate: number | null;
   // Rotating waiver priority, 1 = first — only meaningful when
   // isFaabLeague is false. Confirmed present directly on the team object
   // (team.waiverRank), same response already being parsed.
@@ -540,6 +555,7 @@ export async function getEspnTeamRosterDetailed(
     acquisitionLimit: normalizeAcquisitionLimit(data.settings?.acquisitionSettings?.acquisitionLimit),
     matchupAcquisitionLimit: normalizeAcquisitionLimit(data.settings?.acquisitionSettings?.matchupAcquisitionLimit),
   };
+  const draftDate = data.draftDetail?.drafted ? null : (data.settings?.draftSettings?.date ?? null);
   if (!team?.roster) {
     return {
       players: [],
@@ -551,6 +567,7 @@ export async function getEspnTeamRosterDetailed(
       isFaabLeague,
       positionContention: {},
       settings,
+      draftDate,
       transactionCounter: normalizeTransactionCounter(team?.transactionCounter),
       teamName: team?.name ?? null,
       teamLogoUrl: team?.logo ?? null,
@@ -647,6 +664,7 @@ export async function getEspnTeamRosterDetailed(
     isFaabLeague,
     positionContention,
     settings,
+    draftDate,
     transactionCounter: normalizeTransactionCounter(team.transactionCounter),
     teamName: team.name ?? null,
     teamLogoUrl: team.logo ?? null,
