@@ -74,6 +74,12 @@ interface RawStatLine {
   attempts?: number;
   completions?: number;
   interceptions?: number;
+  // Confirmed present on both the receiving and rushing blocks (real
+  // capture, 2025 REG week 10) — lib/signals/usageStats.ts is the actual
+  // consumer; preseasonStats.ts's own draft-board hash/ranking never reads
+  // these, just carries them through the same already-working fetch.
+  redzone_targets?: number;
+  redzone_attempts?: number;
 }
 interface GameStatisticsResponse {
   summary: { home: { alias: string }; away: { alias: string } };
@@ -96,9 +102,11 @@ export interface PlayerGameStatLine {
   receptions: number;
   receivingYards: number;
   receivingTds: number;
+  redzoneTargets: number;
   rushAttempts: number;
   rushingYards: number;
   rushingTds: number;
+  redzoneRushAttempts: number;
   passAttempts: number;
   passCompletions: number;
   passingYards: number;
@@ -115,9 +123,11 @@ function emptyLine(name: string, team: string, position: string): PlayerGameStat
     receptions: 0,
     receivingYards: 0,
     receivingTds: 0,
+    redzoneTargets: 0,
     rushAttempts: 0,
     rushingYards: 0,
     rushingTds: 0,
+    redzoneRushAttempts: 0,
     passAttempts: 0,
     passCompletions: 0,
     passingYards: 0,
@@ -158,12 +168,14 @@ export async function fetchGamePlayerStats(params: {
       line.receptions += p.receptions ?? 0;
       line.receivingYards += p.yards ?? 0;
       line.receivingTds += p.touchdowns ?? 0;
+      line.redzoneTargets += p.redzone_targets ?? 0;
     }
     for (const p of stats.rushing?.players ?? []) {
       const line = getLine(p.name, team, p.position);
       line.rushAttempts += p.attempts ?? 0;
       line.rushingYards += p.yards ?? 0;
       line.rushingTds += p.touchdowns ?? 0;
+      line.redzoneRushAttempts += p.redzone_attempts ?? 0;
     }
     for (const p of stats.passing?.players ?? []) {
       const line = getLine(p.name, team, p.position);
@@ -197,9 +209,11 @@ export function aggregateStatLines(
       existing.receptions += line.receptions;
       existing.receivingYards += line.receivingYards;
       existing.receivingTds += line.receivingTds;
+      existing.redzoneTargets += line.redzoneTargets;
       existing.rushAttempts += line.rushAttempts;
       existing.rushingYards += line.rushingYards;
       existing.rushingTds += line.rushingTds;
+      existing.redzoneRushAttempts += line.redzoneRushAttempts;
       existing.passAttempts += line.passAttempts;
       existing.passCompletions += line.passCompletions;
       existing.passingYards += line.passingYards;

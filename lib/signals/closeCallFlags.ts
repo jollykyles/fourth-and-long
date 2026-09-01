@@ -77,17 +77,32 @@ export async function computeCloseCallFlags(
 
   const { data: signalRows } = await admin
     .from("player_weekly_signals")
-    .select("sleeper_player_id, game_status, snap_pct, snap_pct_prev_avg")
+    .select("sleeper_player_id, game_status, snap_pct, snap_pct_prev_avg, targets, redzone_touches")
     .eq("season", nflState.season)
     .eq("season_type", seasonType)
     .eq("week", nflState.week)
     .in("sleeper_player_id", resolvedIds);
+
+  // Prior week's usage — see ambiguity.ts's own comment on why this is a
+  // separate fetch from snap_pct_prev_avg's intra-week trailing average.
+  const { data: prevWeekUsageRows } =
+    nflState.week > 1
+      ? await admin
+          .from("player_weekly_signals")
+          .select("sleeper_player_id, targets, redzone_touches")
+          .eq("season", nflState.season)
+          .eq("season_type", seasonType)
+          .eq("week", nflState.week - 1)
+          .in("sleeper_player_id", resolvedIds)
+      : { data: [] };
+  const prevWeekUsageByPlayer = new Map((prevWeekUsageRows ?? []).map((r) => [r.sleeper_player_id, r]));
 
   const positionById = new Map(players.map((p) => [p.sleeperPlayerId, p.position]));
   const closeCallIds = new Set<string>();
   for (const row of signalRows ?? []) {
     const espnPlayerId = espnIdBySleeperId.get(row.sleeper_player_id);
     const news = espnPlayerId !== undefined ? newsFingerprints.get(espnPlayerId) : undefined;
+    const prevWeekUsage = prevWeekUsageByPlayer.get(row.sleeper_player_id);
     const ambiguity = scorePlayerAmbiguity({
       playerId: row.sleeper_player_id,
       position: positionById.get(row.sleeper_player_id) ?? "",
@@ -95,6 +110,10 @@ export async function computeCloseCallFlags(
       snapPct: row.snap_pct,
       snapPctPrevAvg: row.snap_pct_prev_avg,
       recentNewsHeadline: news?.headline ?? null,
+      targets: row.targets,
+      targetsPrevWeek: prevWeekUsage?.targets ?? null,
+      redzoneTouches: row.redzone_touches,
+      redzoneTouchesPrevWeek: prevWeekUsage?.redzone_touches ?? null,
     });
     if (ambiguity.isCloseCall) closeCallIds.add(row.sleeper_player_id);
   }

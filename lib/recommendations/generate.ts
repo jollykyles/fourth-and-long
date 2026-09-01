@@ -36,7 +36,15 @@ interface SignalRow {
   injury_note: string | null;
   snap_pct: number | null;
   snap_pct_prev_avg: number | null;
+  targets: number | null;
+  redzone_touches: number | null;
   signal_hash: string;
+}
+
+interface PrevWeekUsageRow {
+  sleeper_player_id: string;
+  targets: number | null;
+  redzone_touches: number | null;
 }
 
 const PAGE_SIZE = 1000;
@@ -145,13 +153,32 @@ export async function generateWeeklyRecommendations(params: {
   const signalRows = await fetchAllPages<SignalRow>((offset) =>
     admin
       .from("player_weekly_signals")
-      .select("sleeper_player_id, game_status, injury_note, snap_pct, snap_pct_prev_avg, signal_hash")
+      .select("sleeper_player_id, game_status, injury_note, snap_pct, snap_pct_prev_avg, targets, redzone_touches, signal_hash")
       .eq("season", params.season)
       .eq("season_type", seasonType)
       .eq("week", params.week)
       .range(offset, offset + PAGE_SIZE - 1)
   );
   const signalsByPlayer = new Map(signalRows.map((r) => [r.sleeper_player_id, r]));
+
+  // Prior week's usage — a fundamentally different comparison from
+  // snap_pct's own intra-week trailing average, see ambiguity.ts's own
+  // comment on targetsPrevWeek/redzoneTouchesPrevWeek. Week 1 (or the
+  // first tracked week after a bye) simply has no prior row — every field
+  // stays null, same as "no signal yet" everywhere else in this file.
+  const prevWeekUsageRows =
+    params.week > 1
+      ? await fetchAllPages<PrevWeekUsageRow>((offset) =>
+          admin
+            .from("player_weekly_signals")
+            .select("sleeper_player_id, targets, redzone_touches")
+            .eq("season", params.season)
+            .eq("season_type", seasonType)
+            .eq("week", params.week - 1)
+            .range(offset, offset + PAGE_SIZE - 1)
+        )
+      : [];
+  const prevWeekUsageByPlayer = new Map(prevWeekUsageRows.map((r) => [r.sleeper_player_id, r]));
 
   // DraftKings spreads/totals (lib/odds/refreshOdds.ts) — game-script
   // context, not part of the signal_hash cache key. A line moving mid-week
@@ -194,8 +221,10 @@ export async function generateWeeklyRecommendations(params: {
     const news = p.espn_player_id !== null ? newsFingerprints.get(p.espn_player_id) : undefined;
     const odds = p.nfl_team !== null ? oddsByTeam.get(p.nfl_team) : undefined;
     const weather = p.nfl_team !== null ? weatherByTeam.get(p.nfl_team) : undefined;
+    const prevWeekUsage = prevWeekUsageByPlayer.get(p.sleeper_player_id);
     const signalHash =
-      signal?.signal_hash ?? computeSignalHash({ gameStatus: null, injuryNote: null, snapPct: null, snapPctPrevAvg: null });
+      signal?.signal_hash ??
+      computeSignalHash({ gameStatus: null, injuryNote: null, snapPct: null, snapPctPrevAvg: null, targets: null, redzoneTouches: null });
     return {
       player: p,
       signal,
@@ -208,6 +237,8 @@ export async function generateWeeklyRecommendations(params: {
       temperatureF: weather?.temperature_f ?? null,
       windMph: weather?.wind_mph ?? null,
       precipitationChance: weather?.precipitation_chance ?? null,
+      targetsPrevWeek: prevWeekUsage?.targets ?? null,
+      redzoneTouchesPrevWeek: prevWeekUsage?.redzone_touches ?? null,
       ambiguity: scorePlayerAmbiguity({
         playerId: p.sleeper_player_id,
         position: p.position ?? "",
@@ -215,6 +246,10 @@ export async function generateWeeklyRecommendations(params: {
         snapPct: signal?.snap_pct ?? null,
         snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
         recentNewsHeadline: news?.headline ?? null,
+        targets: signal?.targets ?? null,
+        targetsPrevWeek: prevWeekUsage?.targets ?? null,
+        redzoneTouches: signal?.redzone_touches ?? null,
+        redzoneTouchesPrevWeek: prevWeekUsage?.redzone_touches ?? null,
       }),
     };
   });
@@ -247,7 +282,22 @@ export async function generateWeeklyRecommendations(params: {
   await mapWithConcurrency(
     bounded,
     CLAUDE_CONCURRENCY,
-    async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews, spread, gameTotal, isDome, temperatureF, windMph, precipitationChance }) => {
+    async ({
+      player,
+      signal,
+      signalHash,
+      ambiguity,
+      newsFingerprint,
+      recentNews,
+      spread,
+      gameTotal,
+      isDome,
+      temperatureF,
+      windMph,
+      precipitationChance,
+      targetsPrevWeek,
+      redzoneTouchesPrevWeek,
+    }) => {
       try {
         const result = await generateRecommendation({
           playerName: player.full_name ?? player.sleeper_player_id,
@@ -259,6 +309,10 @@ export async function generateWeeklyRecommendations(params: {
           injuryNote: signal?.injury_note ?? null,
           snapPct: signal?.snap_pct ?? null,
           snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
+          targets: signal?.targets ?? null,
+          targetsPrevWeek,
+          redzoneTouches: signal?.redzone_touches ?? null,
+          redzoneTouchesPrevWeek,
           ambiguityReasons: ambiguity.reasons,
           recentNews,
           spread,
