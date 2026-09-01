@@ -50,7 +50,18 @@ function describeEntry(entry: AuditEntry): string {
     }
     return reason ? `${move} — ${reason}` : move;
   }
-  return reason ?? ACTION_LABEL[entry.action] ?? entry.action;
+  const move = ACTION_LABEL[entry.action] ?? entry.action;
+  // A lineup swap/fill/IR row logs result_status: "error" both when ESPN
+  // rejected the transaction outright and when it went isPending instead
+  // of applying (see executeAutopilotForLeague.ts) — either way, the
+  // roster did NOT end up in the state `reason` describes. Surfacing that
+  // plainly here matters more for these than for a waiver claim: a missed
+  // swap can mean a real player sits benched for that week's actual games,
+  // not just a claim retried later.
+  if (entry.result_status === "error") {
+    return `${move} — didn't go through: ${entry.error_message ?? "ESPN rejected it."}`;
+  }
+  return reason ?? move;
 }
 
 function formatDate(iso: string): string {
