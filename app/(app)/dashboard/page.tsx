@@ -466,6 +466,61 @@ function useLeagueActivity(leagueId: string | null, enabled: boolean) {
   return { entries, error };
 }
 
+// A standing, per-league "never touch this player" preference — free for
+// any connected league (see the route's own comment), not gated on
+// entitled/canExecute the way real execute actions are: this is just a
+// setting, not a transaction.
+function useProtectedPlayers(leagueId: string | null) {
+  const [protectedIds, setProtectedIds] = useState<Set<string> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId) {
+      setProtectedIds(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/protected-players`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setProtectedIds(new Set<string>(data.sleeperPlayerIds));
+      })
+      .catch(() => setError("Couldn't load protected players."));
+  }, [leagueId]);
+
+  async function toggle(sleeperPlayerId: string) {
+    if (!leagueId || !protectedIds) return;
+    const isProtected = protectedIds.has(sleeperPlayerId);
+    // Optimistic — this is a plain preference toggle, not a real ESPN
+    // transaction, so there's no "pending/busy" phase worth showing.
+    setProtectedIds((prev) => {
+      const next = new Set(prev);
+      if (isProtected) next.delete(sleeperPlayerId);
+      else next.add(sleeperPlayerId);
+      return next;
+    });
+    try {
+      await fetch(`/api/leagues/${leagueId}/protected-players`, {
+        method: isProtected ? "DELETE" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sleeperPlayerId }),
+      });
+    } catch {
+      // Revert on a real network failure — a silent, permanent drift
+      // between what's shown and what's actually stored would be worse
+      // than a rare visible flicker back.
+      setProtectedIds((prev) => {
+        const next = new Set(prev);
+        if (isProtected) next.add(sleeperPlayerId);
+        else next.delete(sleeperPlayerId);
+        return next;
+      });
+    }
+  }
+
+  return { protectedIds, toggle, error };
+}
+
 // Free for every connected ESPN league (see the route's own doc comment)
 // — `enabled` here is just canExecute (live ESPN season), never `entitled`.
 // Execution itself still checks entitlement separately, same as every
@@ -558,6 +613,7 @@ function DashboardContent() {
     error: suggestionsError,
   } = useSuggestions(activeLeagueId, canExecute);
   const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
+  const { protectedIds, toggle: toggleProtect } = useProtectedPlayers(activeLeagueId);
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -926,6 +982,8 @@ function DashboardContent() {
                 }
                 waiverSuggestions={canExecute ? (waiverSuggestions ?? undefined) : undefined}
                 onJumpToFreeAgents={jumpToFreeAgents}
+                protectedIds={protectedIds ?? undefined}
+                onToggleProtect={toggleProtect}
               />
               {canExecute && emptyStarterSlots.length > 0 && (
                 <EmptySlotsSection
@@ -960,6 +1018,8 @@ function DashboardContent() {
                 season={roster?.signalsSeason ?? null}
                 seasonType={roster?.signalsSeasonType ?? null}
                 week={roster?.signalsWeek ?? null}
+                protectedIds={protectedIds ?? undefined}
+                onToggleProtect={toggleProtect}
               />
 
               {!roster?.signalsWeek && (
@@ -1583,6 +1643,8 @@ function RosterSection({
   onEngineSwap,
   waiverSuggestions,
   onJumpToFreeAgents,
+  protectedIds,
+  onToggleProtect,
 }: {
   title: string;
   players: RosterPlayer[];
@@ -1608,6 +1670,11 @@ function RosterSection({
   onEngineSwap?: (starterEspnPlayerId: number, benchEspnPlayerId: number) => void;
   waiverSuggestions?: WaiverSuggestion[];
   onJumpToFreeAgents?: (positionLabel: string) => void;
+  // A standing "never touch this player" preference — passed to BOTH
+  // Starters and Bench sections, unlike bench/lookup/onSwap above, since
+  // protecting applies equally to either side of a swap.
+  protectedIds?: Set<string>;
+  onToggleProtect?: (sleeperPlayerId: string) => void;
 }) {
   if (players.length === 0) return null;
   return (
@@ -1631,6 +1698,8 @@ function RosterSection({
             onEngineSwap={onEngineSwap}
             freeAgentFallback={p.position ? waiverSuggestions?.find((w) => w.position === p.position) : undefined}
             onJumpToFreeAgents={onJumpToFreeAgents}
+            isProtected={!!(p.sleeperPlayerId && protectedIds?.has(p.sleeperPlayerId))}
+            onToggleProtect={onToggleProtect}
           />
         ))}
       </ul>
@@ -1965,6 +2034,8 @@ function PlayerRow({
   onEngineSwap,
   freeAgentFallback,
   onJumpToFreeAgents,
+  isProtected,
+  onToggleProtect,
 }: {
   player: RosterPlayer;
   season: string | null;
@@ -1990,6 +2061,8 @@ function PlayerRow({
   // replacement to swap in instead.
   freeAgentFallback?: WaiverSuggestion;
   onJumpToFreeAgents?: (positionLabel: string) => void;
+  isProtected?: boolean;
+  onToggleProtect?: (sleeperPlayerId: string) => void;
 }) {
   const suggestion = bench && lookup ? findSuggestion(player.position, player.sleeperPlayerId, lookup, bench) : null;
   const phase = phaseFor?.(player.espnPlayerId) ?? "idle";
@@ -2066,6 +2139,21 @@ function PlayerRow({
           </span>
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          {onToggleProtect && player.sleeperPlayerId && (
+            <button
+              onClick={() => onToggleProtect(player.sleeperPlayerId!)}
+              title={
+                isProtected
+                  ? "Protected — Auto-Pilot will never bench or drop this player. Click to unprotect."
+                  : "Protect this player — Auto-Pilot will never bench or drop them."
+              }
+              className={`rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${
+                isProtected ? "bg-accent-good/20 text-accent-good" : "bg-board-raised text-chalk-dim hover:text-chalk"
+              }`}
+            >
+              {isProtected ? "Protected" : "Protect"}
+            </button>
+          )}
           {player.onBye && (
             <span className="rounded-full bg-board-raised px-2 py-0.5 text-xs font-medium text-chalk">
               BYE

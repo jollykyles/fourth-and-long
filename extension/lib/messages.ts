@@ -31,6 +31,8 @@ export type BackgroundRequest =
   | { type: "backend:suggestions"; leagueId: string }
   | { type: "backend:leagueActivity"; leagueId: string }
   | { type: "backend:autopilotActivity"; leagueId: string }
+  | { type: "backend:protectedPlayers"; leagueId: string }
+  | { type: "backend:setPlayerProtected"; leagueId: string; sleeperPlayerId: string; protect: boolean }
   | { type: "backend:playerNews"; espnPlayerId: number }
   | { type: "backend:teamSignalEvents"; sleeperPlayerIds: string[]; season: string }
   | { type: "backend:logAuditEvent"; entry: AuditLogEntry }

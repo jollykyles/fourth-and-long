@@ -173,13 +173,22 @@ export async function computeTeamDecisions(params: {
   }));
   const draftBoard = (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
 
+  // A standing, user-set "never touch this player" list — see
+  // supabase/migrations/0027_autopilot_protected_players.sql.
+  const { data: protectedRows } = await admin
+    .from("autopilot_protected_players")
+    .select("sleeper_player_id")
+    .eq("league_id", leagueRowId);
+  const protectedSleeperIds = new Set((protectedRows ?? []).map((r) => r.sleeper_player_id));
+
   const irSlotCount = detailed.settings.lineupSlotCounts[String(IR_SLOT_ID)] ?? 0;
   const { decisions: lineupDecisions, holds: lineupHolds } = computeLineupDecisions(
     roster,
     detailed.emptyStarterSlots,
     recommendations,
     draftBoard,
-    irSlotCount
+    irSlotCount,
+    protectedSleeperIds
   );
 
   const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
@@ -229,7 +238,8 @@ export async function computeTeamDecisions(params: {
     recommendations,
     draftBoard,
     roster.filter((p) => p.isStarter),
-    depthChartsByTeamPosition
+    depthChartsByTeamPosition,
+    protectedSleeperIds
   );
 
   // Best-effort, same discipline as schedules/positionAgainstOpponent above

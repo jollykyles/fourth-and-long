@@ -219,17 +219,35 @@ export function computeLineupDecisions(
   // for a league without one, in which case no moveToIR decision is ever
   // proposed. Not the same as "currently open" — occupied slots are
   // computed from `roster` itself below.
-  irSlotCount = 0
+  irSlotCount = 0,
+  // A standing, user-set "never touch this player" list
+  // (autopilot_protected_players) — deliberately excluded from BOTH sides
+  // of every decision here (never proposed as a swap-out starter, and
+  // never proposed as a swap-in/fill/IR bench candidate either), the
+  // simplest, most literal reading of "protect": a protected player is
+  // effectively invisible to this engine, not just safe from being
+  // benched. Bench-side exclusion happens once, below, rather than at
+  // every one of bestBenchOption's several call sites.
+  protectedSleeperIds: Set<string> = new Set()
 ): { decisions: LineupDecision[]; holds: LineupHold[] } {
   const recommendations = new Map(recommendationsInput.map((r) => [r.sleeperPlayerId, r.verdict]));
   const ranks = buildRankLookup(draftBoardInput);
-  const bench = roster.filter((p) => !p.isStarter);
+  const bench = roster.filter((p) => !p.isStarter && !(p.sleeperPlayerId && protectedSleeperIds.has(p.sleeperPlayerId)));
   const claimedEspnPlayerIds = new Set<number>();
   const decisions: LineupDecision[] = [];
   const holds: LineupHold[] = [];
 
   for (const starter of roster.filter((p) => p.isStarter)) {
     if (!starter.position) continue;
+    if (starter.sleeperPlayerId && protectedSleeperIds.has(starter.sleeperPlayerId)) {
+      holds.push({
+        espnPlayerId: starter.espnPlayerId,
+        name: starter.name,
+        lineupSlotId: starter.lineupSlotId,
+        reason: `${starter.name} is on your protected list — Auto-Pilot never benches a protected player.`,
+      });
+      continue;
+    }
     // A locked starter's game has already kicked off — ESPN would reject
     // benching them outright, so there's nothing to decide here at all.
     if (starter.gameLocked) {

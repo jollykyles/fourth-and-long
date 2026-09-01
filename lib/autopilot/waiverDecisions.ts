@@ -135,7 +135,14 @@ export function computeWaiverDecisions(
   recommendationsInput: WeeklyRecommendation[],
   draftBoardInput: DraftBoardRank[],
   starters: DecisionRosterPlayer[] = [],
-  depthChartsByTeamPosition: Map<string, DepthChartPlayer[]> = new Map()
+  depthChartsByTeamPosition: Map<string, DepthChartPlayer[]> = new Map(),
+  // A standing, user-set "never touch this player" list
+  // (autopilot_protected_players) — excluded from drop-candidate
+  // consideration only. Deliberately NOT filtered out of `starters`: a
+  // protected starter can still drive a real handcuff pickup (adding
+  // their backup as a free agent never touches the protected player
+  // themselves), so protection there would over-exclude for no reason.
+  protectedSleeperIds: Set<string> = new Set()
 ): WaiverDecision[] {
   const recommendations = new Map(recommendationsInput.map((r) => [r.sleeperPlayerId, r.verdict]));
   const ranks = buildRankLookup(draftBoardInput);
@@ -145,8 +152,11 @@ export function computeWaiverDecisions(
     // droppable === false excludes ESPN's own "Undroppable" players (see
     // lib/espn/client.ts's EspnRosterEntryDetailed.droppable) — attempting
     // to drop one would just get rejected by ESPN outright, so they're
-    // never even considered as a drop candidate in the first place.
-    const positionBench = bench.filter((p) => p.position === position && p.sleeperPlayerId && p.droppable);
+    // never even considered as a drop candidate in the first place. A
+    // protected player is excluded the same way, same reasoning.
+    const positionBench = bench.filter(
+      (p) => p.position === position && p.sleeperPlayerId && p.droppable && !protectedSleeperIds.has(p.sleeperPlayerId)
+    );
     if (positionBench.length === 0) continue;
 
     // The single worst-ranked bench player at this position — unranked
