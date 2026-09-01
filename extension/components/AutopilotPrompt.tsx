@@ -76,11 +76,10 @@ export function AutopilotPrompt({ leagueId, teamId, teamName, leagueName, season
       }}
     >
       <div style={{ font: "800 12px var(--font-display)", letterSpacing: "0.03em", color: "var(--chalk)" }}>
-        Connect {teamName ?? "this team"}?
+        Turn on Auto-Pilot for {teamName ?? "this team"}?
       </div>
       <p style={{ margin: "6px 0 12px", fontSize: 11.5, color: "var(--chalk-dim)", lineHeight: 1.4 }}>
-        Free to connect — unlocks Auto-Pilot, letting 4th &amp; Long manage your lineup and waivers automatically
-        ($5/mo, optional).
+        4th &amp; Long manages your lineup and waivers automatically — $5/mo, optional, cancel anytime.
       </p>
       <div style={{ display: "flex", gap: 6 }}>
         <a
@@ -99,7 +98,7 @@ export function AutopilotPrompt({ leagueId, teamId, teamName, leagueName, season
             textDecoration: "none",
           }}
         >
-          Connect
+          Enable Auto-Pilot
         </a>
         <button
           onClick={dismiss}

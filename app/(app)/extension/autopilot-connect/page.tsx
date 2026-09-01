@@ -39,7 +39,7 @@ const DISCLOSURE_ITEMS = [
   "Stored encrypted; only decrypted server-side at the moment it's actually used.",
   "Used only to manage this ESPN team — nothing else.",
   "You can disconnect it at any time, which deletes it.",
-  "Connecting doesn't start anything automatic by itself — that's Auto-Pilot, a separate paid upgrade you can turn on later.",
+  "This turns Auto-Pilot ON for this team — 4th & Long will manage its lineup and waivers automatically. This step is free either way; automatic moves only actually run once you have an active subscription ($5/mo or a season pass), a separate step.",
 ];
 
 function AutopilotConnectInner() {
@@ -101,7 +101,8 @@ function AutopilotConnectInner() {
                 For <span className="font-medium text-chalk">{leagueName}</span>.{" "}
               </>
             ) : null}
-            Free — this just links the team, it doesn&apos;t charge you anything.
+            Turns on Auto-Pilot for this team. This step itself is free — you&apos;re only ever charged if you
+            separately subscribe.
           </p>
         </div>
 
@@ -136,7 +137,7 @@ function AutopilotConnectInner() {
           className="flex items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
         >
           {status === "connecting" && <IconSpinner size={14} />}
-          {status === "connecting" ? "Connecting…" : `I understand — connect${leagueName ? ` ${leagueName}` : ""}`}
+          {status === "connecting" ? "Connecting…" : `I understand — enable Auto-Pilot${leagueName ? ` for ${leagueName}` : ""}`}
         </button>
       </main>
     );
@@ -148,8 +149,8 @@ function AutopilotConnectInner() {
         <IconCheckCircle size={36} className="text-accent-good" />
         <h1 className="mt-3 font-display text-xl font-extrabold tracking-wide text-chalk">Connected</h1>
         <p className="mt-2 text-sm text-chalk-dim">
-          You can close this tab. Auto-Pilot itself (automatic management) is a separate upgrade — nothing acts on
-          this yet until you turn that on.
+          You can close this tab. Auto-Pilot is on for this team — automatic moves start running once you have an
+          active subscription.
         </p>
       </Centered>
     );
