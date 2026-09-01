@@ -119,6 +119,84 @@ describe("computeLineupDecisions — swap trigger", () => {
   });
 });
 
+// app/api/cron/autopilot-lineup-recheck/route.ts's hourly-on-game-days
+// safety pass executes immediately with no review window, so it only ever
+// asks for urgentOnly=true — these lock in that a judgment-call trigger
+// (verdict "sit", a marginal projection edge) never fires in that mode,
+// while a hard, factual trigger (cannot-play, OUT/IR, bye) always still
+// does. Real-world reason this matters: a user could have explicitly
+// cancelled a "sit"/projection-edge swap during the real review window,
+// and this function has no memory of that — urgentOnly is what stops an
+// immediate-execute caller from silently re-firing it.
+describe("computeLineupDecisions — urgentOnly", () => {
+  it("still swaps a 'cannot-play' verdict starter", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
+    const { decisions } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "cannot-play" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 5 }],
+      0,
+      new Set(),
+      true
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "swap" });
+  });
+
+  it("still swaps an OUT starter", () => {
+    const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], [], 0, new Set(), true);
+    expect(decisions).toHaveLength(1);
+  });
+
+  it("still swaps a starter on bye", () => {
+    const starter = player({ isStarter: true, position: "RB", onBye: true });
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], [], 0, new Set(), true);
+    expect(decisions).toHaveLength(1);
+  });
+
+  it("does NOT swap a 'sit' verdict starter", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
+    const { decisions } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "sit" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 5 }],
+      0,
+      new Set(),
+      true
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("does NOT swap on a projection edge, even well above the margin", () => {
+    const starter = player({ isStarter: true, position: "RB", projectedPoints: 10 });
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 20 });
+    const { decisions } = computeLineupDecisions([starter, bench], [], [], [], 0, new Set(), true);
+    expect(decisions).toEqual([]);
+  });
+
+  it("still fills a truly empty slot (never a judgment call)", () => {
+    const bench = player({ isStarter: false, position: "RB", projectedPoints: 5 });
+    const emptySlot: DecisionEmptySlot = { lineupSlotId: 2, position: "RB" };
+    const { decisions } = computeLineupDecisions([bench], [emptySlot], [], [], 0, new Set(), true);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "fill" });
+  });
+
+  it("still moves an INJURY_RESERVE bench player to IR", () => {
+    const irPlayer = player({ isStarter: false, position: "RB", injuryStatus: "INJURY_RESERVE" });
+    const { decisions } = computeLineupDecisions([irPlayer], [], [], [], 1, new Set(), true);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ kind: "moveToIR" });
+  });
+});
+
 describe("computeLineupDecisions — bench candidate exclusions", () => {
   it("never offers a bench player with a 'sit' verdict as the replacement", () => {
     const starter = player({ isStarter: true, position: "RB", injuryStatus: "OUT" });

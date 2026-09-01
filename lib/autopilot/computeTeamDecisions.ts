@@ -82,8 +82,31 @@ export async function computeTeamDecisions(params: {
   seasonYear: number;
   espnTeamId: number;
   auth: EspnAuth;
+  // Default true (every existing caller's behavior, unchanged). False for
+  // app/api/cron/autopilot-lineup-recheck/route.ts's hourly-on-game-days
+  // safety pass — that pass exists purely to catch a late-breaking
+  // OUT/inactive before kickoff, which is a lineup concern only; waivers
+  // aren't time-sensitive the same way, so skipping them here avoids
+  // hitting ESPN's free-agent endpoints (WAIVER_CHECK_POSITIONS's own
+  // per-position fetch loop) every single hour for no real benefit.
+  computeWaivers?: boolean;
+  // Threaded straight through to lib/autopilot/lineupDecisions.ts's own
+  // computeLineupDecisions — see that function's param comment. Default
+  // false (unchanged behavior) for every existing caller.
+  urgentLineupOnly?: boolean;
 }): Promise<TeamDecisions> {
-  const { admin, leagueRowId, settingsSyncedAt, existingTeamName, espnLeagueId, seasonYear, espnTeamId, auth } = params;
+  const {
+    admin,
+    leagueRowId,
+    settingsSyncedAt,
+    existingTeamName,
+    espnLeagueId,
+    seasonYear,
+    espnTeamId,
+    auth,
+    computeWaivers = true,
+    urgentLineupOnly = false,
+  } = params;
 
   const detailed = await getEspnTeamRosterDetailed(espnLeagueId, seasonYear, espnTeamId, auth);
   await syncLeagueSettingsIfStale(
@@ -188,59 +211,63 @@ export async function computeTeamDecisions(params: {
     recommendations,
     draftBoard,
     irSlotCount,
-    protectedSleeperIds
+    protectedSleeperIds,
+    urgentLineupOnly
   );
 
-  const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
-  const freeAgentTeams: string[] = [];
-  const rawFreeAgentsByPosition = new Map<string, Awaited<ReturnType<typeof getEspnFreeAgents>>>();
-  for (const { slotId, label } of WAIVER_CHECK_POSITIONS) {
-    const freeAgents = await getEspnFreeAgents(espnLeagueId, seasonYear, detailed.scoringPeriodId, slotId, auth);
-    rawFreeAgentsByPosition.set(label, freeAgents);
-    freeAgentTeams.push(...freeAgents.map((fa) => fa.team).filter((t): t is string => !!t));
-  }
-  // Same team-filter fix as the roster match above — see its comment.
-  const freeAgentCandidates = await fetchPlayersByTeams(admin, [...new Set(freeAgentTeams)]);
-  const freeAgentNameTeamIndex = buildNameTeamIndex(
-    Object.fromEntries(freeAgentCandidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
-  );
-  for (const [label, freeAgents] of rawFreeAgentsByPosition) {
-    freeAgentsByPosition.set(
-      label,
-      freeAgents.map((fa) => ({
-        espnPlayerId: fa.espnPlayerId,
-        sleeperPlayerId: fa.position === "D/ST" ? (fa.team ?? null) : fa.team ? lookupByNameTeam(freeAgentNameTeamIndex, fa.name, fa.team) : null,
-        name: fa.name,
-        position: fa.position,
-        status: fa.status,
-        percentOwned: fa.percentOwned,
-      }))
+  let waiverDecisions: WaiverDecision[] = [];
+  if (computeWaivers) {
+    const freeAgentsByPosition = new Map<string, FreeAgentCandidate[]>();
+    const freeAgentTeams: string[] = [];
+    const rawFreeAgentsByPosition = new Map<string, Awaited<ReturnType<typeof getEspnFreeAgents>>>();
+    for (const { slotId, label } of WAIVER_CHECK_POSITIONS) {
+      const freeAgents = await getEspnFreeAgents(espnLeagueId, seasonYear, detailed.scoringPeriodId, slotId, auth);
+      rawFreeAgentsByPosition.set(label, freeAgents);
+      freeAgentTeams.push(...freeAgents.map((fa) => fa.team).filter((t): t is string => !!t));
+    }
+    // Same team-filter fix as the roster match above — see its comment.
+    const freeAgentCandidates = await fetchPlayersByTeams(admin, [...new Set(freeAgentTeams)]);
+    const freeAgentNameTeamIndex = buildNameTeamIndex(
+      Object.fromEntries(freeAgentCandidates.map((c) => [c.sleeper_player_id, { full_name: c.full_name, team: c.nfl_team }]))
+    );
+    for (const [label, freeAgents] of rawFreeAgentsByPosition) {
+      freeAgentsByPosition.set(
+        label,
+        freeAgents.map((fa) => ({
+          espnPlayerId: fa.espnPlayerId,
+          sleeperPlayerId: fa.position === "D/ST" ? (fa.team ?? null) : fa.team ? lookupByNameTeam(freeAgentNameTeamIndex, fa.name, fa.team) : null,
+          name: fa.name,
+          position: fa.position,
+          status: fa.status,
+          percentOwned: fa.percentOwned,
+        }))
+      );
+    }
+
+    // Only QB/RB/TE (see lib/espn/depthCharts.ts), scoped to this roster's
+    // own teams — the only ones a handcuff check could ever need. Keyed
+    // "team|position" to match findHandcuffMatch's lookup exactly.
+    const { data: depthChartRows } = teams.length
+      ? await admin.from("team_depth_charts").select("nfl_team, position, espn_player_id, depth_rank").in("nfl_team", teams)
+      : { data: [] };
+    const depthChartsByTeamPosition = new Map<string, DepthChartPlayer[]>();
+    for (const row of depthChartRows ?? []) {
+      const key = `${row.nfl_team}|${row.position}`;
+      const existing = depthChartsByTeamPosition.get(key) ?? [];
+      existing.push({ espnPlayerId: row.espn_player_id, depthRank: row.depth_rank });
+      depthChartsByTeamPosition.set(key, existing);
+    }
+
+    waiverDecisions = computeWaiverDecisions(
+      roster.filter((p) => !p.isStarter),
+      freeAgentsByPosition,
+      recommendations,
+      draftBoard,
+      roster.filter((p) => p.isStarter),
+      depthChartsByTeamPosition,
+      protectedSleeperIds
     );
   }
-
-  // Only QB/RB/TE (see lib/espn/depthCharts.ts), scoped to this roster's
-  // own teams — the only ones a handcuff check could ever need. Keyed
-  // "team|position" to match findHandcuffMatch's lookup exactly.
-  const { data: depthChartRows } = teams.length
-    ? await admin.from("team_depth_charts").select("nfl_team, position, espn_player_id, depth_rank").in("nfl_team", teams)
-    : { data: [] };
-  const depthChartsByTeamPosition = new Map<string, DepthChartPlayer[]>();
-  for (const row of depthChartRows ?? []) {
-    const key = `${row.nfl_team}|${row.position}`;
-    const existing = depthChartsByTeamPosition.get(key) ?? [];
-    existing.push({ espnPlayerId: row.espn_player_id, depthRank: row.depth_rank });
-    depthChartsByTeamPosition.set(key, existing);
-  }
-
-  const waiverDecisions = computeWaiverDecisions(
-    roster.filter((p) => !p.isStarter),
-    freeAgentsByPosition,
-    recommendations,
-    draftBoard,
-    roster.filter((p) => p.isStarter),
-    depthChartsByTeamPosition,
-    protectedSleeperIds
-  );
 
   // Best-effort, same discipline as schedules/positionAgainstOpponent above
   // — genuinely informational only (see TeamDecisions' own doc comment), so

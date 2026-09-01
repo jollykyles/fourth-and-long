@@ -1,0 +1,39 @@
+name: Auto-Pilot lineup recheck
+
+# Calls app/api/cron/autopilot-lineup-recheck — an hourly, lineup-only
+# safety pass on real NFL game days. Real gap found in a general audit,
+# 2026-09-02: Auto-Pilot's only lineup touch each day was the morning
+# decide (~6am ET, autopilot-decide.yml) / execute (~8am ET, vercel.json's
+# native cron) pair. Official inactives post ~90 minutes before kickoff —
+# for the 1pm ET Sunday slate that's well after 8am — so a player who went
+# from questionable to a confirmed OUT between the morning run and kickoff
+# would sit started through the whole game with nothing to catch it. This
+# route re-checks with fresh signals and executes immediately (no review
+# window — there's no time left for one this close to kickoff), but only
+# ever acts on hard, factual triggers (OUT/INJURY_RESERVE/cannot-play/bye),
+# never a judgment call — see decideAutopilotForLeague.ts's own comment on
+# why.
+#
+# Scheduled hourly, covering every real NFL kickoff window with continuous
+# coverage (not just daytime) — Thursday Night, the Sunday early/late
+# slates, Sunday Night, and Monday Night — by including the UTC day right
+# after each night game's own day too (a Thursday-night kickoff lands in
+# Friday UTC, Sunday/Monday night kickoffs land in Monday/Tuesday UTC).
+# Times below are UTC, based on EST (UTC-5) as the baseline since most of
+# the NFL season runs Oct-Jan — during EDT (roughly Sep and Feb) this
+# window shifts an hour earlier in local time, same caveat as
+# refresh-odds.yml's identical schedule shape.
+on:
+  schedule:
+    - cron: "0 0-2,12-23 * * 0,1,2,4,5" # Sun(0), Mon(1), Tue(2), Thu(4), Fri(5)
+  workflow_dispatch: {} # manual "Run workflow" button, for testing
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call autopilot-lineup-recheck
+        run: |
+          curl --fail --show-error --max-time 90 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/autopilot-lineup-recheck"
