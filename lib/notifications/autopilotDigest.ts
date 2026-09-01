@@ -34,7 +34,7 @@ function payloadString(payload: unknown, key: string): string | null {
 }
 
 // Waiver claims carry addName/dropName/reason directly on request_payload
-// (lib/autopilot/runAutopilotForLeague.ts); lineup actions carry only
+// (lib/autopilot/executeAutopilotForLeague.ts); lineup actions carry only
 // `reason`, but that text already names both players inline (confirmed
 // against real audit_log rows — e.g. "DeVonta Smith projected 14.8 pts vs
 // Garrett Wilson's 14.7 pts this week"), so no separate player-name

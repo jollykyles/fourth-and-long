@@ -521,6 +521,59 @@ function useProtectedPlayers(leagueId: string | null) {
   return { protectedIds, toggle, error };
 }
 
+interface PendingDecision {
+  id: string;
+  kind: string;
+  summary: string;
+  reason: string;
+  executeAfter: string;
+  createdAt: string;
+}
+
+// The review half of the decide/hold/review/execute window — today's
+// still-`pending` rows the decide cron (app/api/cron/autopilot-decide)
+// already queued for this league, not yet acted on by the execute cron
+// (app/api/cron/autopilot-run) ~2h later. `enabled` mirrors
+// useAutopilotActivity's own gate: only worth fetching for a league
+// Auto-Pilot is actually enabled for.
+function usePendingDecisions(leagueId: string | null, enabled: boolean) {
+  const [decisions, setDecisions] = useState<PendingDecision[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId || !enabled) {
+      setDecisions(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/pending-decisions`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setDecisions(data.decisions);
+      })
+      .catch(() => setError("Couldn't load Auto-Pilot's queued decisions."));
+  }, [leagueId, enabled]);
+
+  async function cancel(decisionId: string) {
+    if (!leagueId) return;
+    // Optimistic removal, same reasoning as useProtectedPlayers.toggle —
+    // reverted below only on a genuine failure (network error or the
+    // route's 409 for "already ran"), not held pending a round trip.
+    const previous = decisions;
+    setDecisions((prev) => (prev ?? []).filter((d) => d.id !== decisionId));
+    try {
+      const res = await fetch(`/api/leagues/${leagueId}/pending-decisions/${decisionId}/cancel`, { method: "POST" });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+    } catch (err) {
+      setDecisions(previous);
+      setError(err instanceof Error ? err.message : "Couldn't cancel that decision.");
+    }
+  }
+
+  return { decisions, cancel, error };
+}
+
 // Free for every connected ESPN league (see the route's own doc comment)
 // — `enabled` here is just canExecute (live ESPN season), never `entitled`.
 // Execution itself still checks entitlement separately, same as every
@@ -614,6 +667,11 @@ function DashboardContent() {
   } = useSuggestions(activeLeagueId, canExecute);
   const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
   const { protectedIds, toggle: toggleProtect } = useProtectedPlayers(activeLeagueId);
+  const {
+    decisions: pendingDecisions,
+    cancel: cancelPendingDecision,
+    error: pendingDecisionsError,
+  } = usePendingDecisions(activeLeagueId, !!activeLeague?.autopilot_enabled);
 
   // Tracks every espnPlayerId a transaction touches (both sides of a swap,
   // not just the one clicked) so every affected row's phase stays in sync
@@ -915,6 +973,9 @@ function DashboardContent() {
             {activeLeague && <p className="mt-0.5 text-sm text-chalk-dim">{activeLeague.league_name}</p>}
           </div>
           {activeLeague && <LeagueSettingsCard league={activeLeague} onChangeAggressiveness={updateFaabAggressiveness} />}
+          {activeLeague?.autopilot_enabled && (
+            <PendingDecisionsSection decisions={pendingDecisions} error={pendingDecisionsError} onCancel={cancelPendingDecision} />
+          )}
           {activeLeague?.autopilot_enabled && (
             <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
           )}
@@ -1311,6 +1372,71 @@ function nextAutopilotRunLabel(): string {
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0));
   if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
   return next.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+// The actual review/hold window — see the "Protected players + a real
+// decide/hold/review/execute window" plan. Only ever renders real rows
+// from autopilot_pending_decisions, queued by the daily decide cron
+// (app/api/cron/autopilot-decide) and not yet acted on by execute
+// (app/api/cron/autopilot-run, ~2h later per DECIDE_HOLD_HOURS). Renders
+// nothing at all once there's nothing pending (nothing queued yet today,
+// or everything already ran) — this section is meant to disappear on a
+// quiet day, not show an empty state every time someone glances at it.
+function PendingDecisionsSection({
+  decisions,
+  error,
+  onCancel,
+}: {
+  decisions: PendingDecision[] | null;
+  error: string | null;
+  onCancel: (decisionId: string) => void;
+}) {
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  if (error) {
+    return (
+      <section className="flex flex-col gap-2 rounded-card-lg border border-accent/30 bg-accent-dim px-4 py-3.5">
+        <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">QUEUED FOR TODAY</h2>
+        <p className="text-sm text-accent-x">{error}</p>
+      </section>
+    );
+  }
+  if (!decisions || decisions.length === 0) return null;
+
+  async function handleCancel(decisionId: string) {
+    setCancellingId(decisionId);
+    try {
+      onCancel(decisionId);
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-card-lg border border-accent/30 bg-accent-dim px-4 py-3.5">
+      <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">QUEUED FOR TODAY</h2>
+      <p className="text-xs text-chalk-dim">
+        Auto-Pilot decided these — they&apos;ll go through automatically unless you cancel one below.
+      </p>
+      <div className="flex flex-col gap-2">
+        {decisions.map((decision) => (
+          <div key={decision.id} className="flex flex-col gap-1 rounded-card border border-wire bg-board-raised px-3 py-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-sm font-medium text-chalk">{decision.summary}</span>
+              <button
+                onClick={() => handleCancel(decision.id)}
+                disabled={cancellingId === decision.id}
+                className="shrink-0 text-xs font-medium text-chalk-dim underline underline-offset-2 transition-colors hover:text-chalk disabled:opacity-50"
+              >
+                {cancellingId === decision.id ? "Cancelling…" : "Cancel"}
+              </button>
+            </div>
+            <p className="text-xs text-chalk-dim">{decision.reason}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function AutopilotActivitySection({

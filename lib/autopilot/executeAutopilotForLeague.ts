@@ -2,44 +2,67 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto/secretBox";
 import { postEspnLineupTransaction, postEspnWaiverTransaction, postEspnFreeAgentTransaction, type EspnLineupMoveItem } from "@/lib/espn/write";
-import { IR_SLOT_ID } from "@/lib/espn/client";
+import { getEspnTeamRosterDetailed, IR_SLOT_ID } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
-import { computeTeamDecisions } from "@/lib/autopilot/computeTeamDecisions";
 import { computeFaabBid, type FaabAggressiveness } from "@/lib/autopilot/faabBid";
+import type { LineupDecision } from "@/lib/autopilot/lineupDecisions";
+import type { WaiverDecision } from "@/lib/autopilot/waiverDecisions";
+import type { AutopilotLeagueRow, AutopilotRunResult } from "@/lib/autopilot/types";
 
-export interface AutopilotLeagueRow {
+interface PendingDecisionRow {
   id: string;
-  user_id: string;
-  espn_league_id: string;
-  espn_team_id: number;
-  season: string;
-  espn_s2_encrypted: string;
-  espn_swid_encrypted: string;
-  settings_synced_at: string | null;
-  team_name: string | null;
-  faab_bid_aggressiveness: string | null;
+  kind: "lineup_swap" | "lineup_fill" | "lineup_ir" | "waiver_claim";
+  decision_payload: LineupDecision | WaiverDecision;
 }
 
-export interface AutopilotRunResult {
-  leagueId: string;
-  status: string;
-  detail?: string;
+// Resolves whether a specific ESPN player id is on this league's standing
+// protected list right now — not at decide time (computeTeamDecisions
+// already filtered against that snapshot), but at execute time, since the
+// user could have protected a player during the hold window between the
+// two. Protected players are keyed by sleeper_player_id
+// (supabase/migrations/0027_autopilot_protected_players.sql); the pending
+// decision only carries an ESPN player id, so this resolves through the
+// same players.espn_player_id link the rest of this codebase already uses
+// for that mapping.
+async function isNowProtected(
+  admin: ReturnType<typeof createAdminClient>,
+  leagueId: string,
+  espnPlayerId: number
+): Promise<boolean> {
+  const { data: playerRow } = await admin.from("players").select("sleeper_player_id").eq("espn_player_id", espnPlayerId).maybeSingle();
+  if (!playerRow) return false;
+  const { data: protectedRow } = await admin
+    .from("autopilot_protected_players")
+    .select("sleeper_player_id")
+    .eq("league_id", leagueId)
+    .eq("sleeper_player_id", playerRow.sleeper_player_id)
+    .maybeSingle();
+  return !!protectedRow;
 }
 
-// One league's real Auto-Pilot pass: decide via
-// lib/autopilot/computeTeamDecisions.ts, then execute and log every
-// decision. Extracted verbatim from app/api/cron/autopilot-run/route.ts's
-// per-league loop body so the daily cron sweep and a one-off "run this
-// league right now" trigger (app/api/extension/espn-autopilot-connect/
-// route.ts, fired the moment a league's autopilot_enabled first turns on)
-// share the exact same decide-and-execute logic rather than risk two
-// copies drifting apart. Never throws — every failure path logs via
-// logEspnAction and returns a result instead, matching the cron route's
-// original per-league try/catch.
-export async function runAutopilotForLeague(
+// One league's real Auto-Pilot "execute" pass — the second half of the
+// decide/hold/review/execute split (see decideAutopilotForLeague.ts's own
+// comment, and the plan this came from). Reads today's still-`pending`
+// rows this league's decide pass queued in autopilot_pending_decisions and
+// runs each one using its exact stored decision_payload — never
+// recomputed, so what a user reviewed before cancelling (or didn't) is
+// always exactly what runs. This is the direct continuation of
+// runAutopilotForLeague.ts's old single-phase execution loop; every ESPN
+// call and audit_log shape below is unchanged from it.
+//
+// ignoreHoldWindow exists for exactly one caller: app/api/extension/
+// espn-autopilot-connect/route.ts, which fires the moment a user turns
+// Auto-Pilot on for a league they're actively looking at right now — there
+// is no one to review a hold window for, so it decides and executes in the
+// same request rather than leaving a team newly enrolled in a paid feature
+// sitting untouched until the next scheduled decide/execute cycle. Every
+// other caller (the daily cron) leaves this false and respects
+// execute_after normally.
+export async function executeAutopilotForLeague(
   league: AutopilotLeagueRow,
-  admin: ReturnType<typeof createAdminClient>
+  admin: ReturnType<typeof createAdminClient>,
+  options: { ignoreHoldWindow?: boolean } = {}
 ): Promise<AutopilotRunResult> {
   try {
     const entitled = await hasActiveAutopilot(league.user_id);
@@ -47,23 +70,62 @@ export async function runAutopilotForLeague(
       return { leagueId: league.id, status: "skipped_not_entitled" };
     }
 
+    let pendingQuery = admin
+      .from("autopilot_pending_decisions")
+      .select("id, kind, decision_payload")
+      .eq("league_id", league.id)
+      .eq("status", "pending");
+    if (!options.ignoreHoldWindow) {
+      pendingQuery = pendingQuery.lte("execute_after", new Date().toISOString());
+    }
+    const { data: pendingRows, error: pendingError } = await pendingQuery;
+    if (pendingError) throw new Error(`Couldn't load pending decisions: ${pendingError.message}`);
+    const pending = (pendingRows ?? []) as PendingDecisionRow[];
+    if (pending.length === 0) {
+      return { leagueId: league.id, status: "no_pending_decisions" };
+    }
+
     const auth = {
       espnS2: decryptSecret(league.espn_s2_encrypted),
       swid: decryptSecret(league.espn_swid_encrypted),
     };
-    const { detailed, lineupDecisions, waiverDecisions } = await computeTeamDecisions({
-      admin,
-      leagueRowId: league.id,
-      settingsSyncedAt: league.settings_synced_at,
-      existingTeamName: league.team_name,
-      espnLeagueId: league.espn_league_id,
-      seasonYear: Number(league.season),
-      espnTeamId: league.espn_team_id,
-      auth,
-    });
+    // Fresh, real-time ESPN state — scoringPeriodId, settings, and
+    // transaction/FAAB counters can genuinely change during the hold
+    // window (a manual claim, week rolling over), so this deliberately
+    // does NOT reuse whatever decideAutopilotForLeague.ts saw. Only the
+    // decisions THEMSELVES (what to add/drop/swap, and why) come from the
+    // stored decision_payload — this is the cheap, read-only roster fetch
+    // computeTeamDecisions.ts itself calls, not a full recompute of
+    // lineupDecisions/waiverDecisions.
+    const detailed = await getEspnTeamRosterDetailed(league.espn_league_id, Number(league.season), league.espn_team_id, auth);
+
+    const lineupRows = pending.filter((row): row is PendingDecisionRow & { decision_payload: LineupDecision } => row.kind !== "waiver_claim");
+    const waiverRows = pending.filter((row): row is PendingDecisionRow & { decision_payload: WaiverDecision } => row.kind === "waiver_claim");
 
     let executed = 0;
-    for (const decision of lineupDecisions) {
+    for (const row of lineupRows) {
+      const decision = row.decision_payload;
+      const protectedEspnPlayerId =
+        decision.kind === "swap" ? decision.starterEspnPlayerId : decision.kind === "moveToIR" ? decision.benchEspnPlayerId : null;
+      if (protectedEspnPlayerId !== null && (await isNowProtected(admin, league.id, protectedEspnPlayerId))) {
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
+        await logEspnAction({
+          userId: league.user_id,
+          actor: "autopilot",
+          leagueId: league.id,
+          espnLeagueId: league.espn_league_id,
+          espnTeamId: league.espn_team_id,
+          action: decision.kind === "swap" ? "autopilot_lineup_swap" : "autopilot_lineup_ir",
+          requestPayload: { decision, reason: decision.reason },
+          resultStatus: "error",
+          errorMessage: "Skipped — this player was added to your protected list after Auto-Pilot decided this.",
+        });
+        continue;
+      }
+
       const items: EspnLineupMoveItem[] =
         decision.kind === "swap"
           ? [
@@ -101,6 +163,10 @@ export async function runAutopilotForLeague(
           responsePayload: result,
           ...(result.isPending ? { errorMessage: "ESPN queued this instead of applying it (isPending)." } : {}),
         });
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: result.isPending ? "failed" : "executed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
         if (!result.isPending) executed++;
       } catch (err) {
         const message = err instanceof Error ? err.message : "ESPN rejected this move.";
@@ -115,6 +181,10 @@ export async function runAutopilotForLeague(
           resultStatus: "error",
           errorMessage: message,
         });
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
       }
     }
 
@@ -149,7 +219,27 @@ export async function runAutopilotForLeague(
         : Math.max(0, detailed.settings.acquisitionBudget - (detailed.transactionCounter?.acquisitionBudgetSpent ?? 0) - pendingFaabSpend);
 
     let waiversExecuted = 0;
-    for (const decision of waiverDecisions) {
+    for (const row of waiverRows) {
+      const decision = row.decision_payload;
+      if (await isNowProtected(admin, league.id, decision.dropEspnPlayerId)) {
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
+        await logEspnAction({
+          userId: league.user_id,
+          actor: "autopilot",
+          leagueId: league.id,
+          espnLeagueId: league.espn_league_id,
+          espnTeamId: league.espn_team_id,
+          action: "autopilot_waiver_claim",
+          requestPayload: { ...decision },
+          resultStatus: "error",
+          errorMessage: "Skipped — the drop candidate was added to your protected list after Auto-Pilot decided this.",
+        });
+        continue;
+      }
+
       const isFaab = detailed.settings.waiverType === "faab";
       if (waiversExecuted >= acquisitionsRemaining) {
         await logEspnAction({
@@ -167,6 +257,10 @@ export async function runAutopilotForLeague(
             weeklyRemaining,
           },
         });
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
         continue;
       }
       // Only meaningful when isFaab — computed even for a rotating-
@@ -190,6 +284,10 @@ export async function runAutopilotForLeague(
                   : "FAAB league — no budget remaining this claim would fit.",
             },
           });
+          await admin
+            .from("autopilot_pending_decisions")
+            .update({ status: "failed", executed_at: new Date().toISOString() })
+            .eq("id", row.id);
           continue;
         }
         // dropRank null (the drop candidate isn't ranked at all) is
@@ -251,6 +349,10 @@ export async function runAutopilotForLeague(
           resultStatus: "success",
           responsePayload: result,
         });
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "executed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
         waiversExecuted++;
         if (isFaab && faabBidAmount !== null && faabBudgetRemaining !== null) {
           faabBudgetRemaining -= faabBidAmount;
@@ -268,26 +370,16 @@ export async function runAutopilotForLeague(
           resultStatus: "error",
           errorMessage: message,
         });
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
       }
-    }
-
-    if (lineupDecisions.length === 0 && waiverDecisions.length === 0) {
-      await logEspnAction({
-        userId: league.user_id,
-        actor: "autopilot",
-        leagueId: league.id,
-        espnLeagueId: league.espn_league_id,
-        espnTeamId: league.espn_team_id,
-        action: "autopilot_sweep",
-        requestPayload: { scoringPeriodId: detailed.scoringPeriodId },
-        resultStatus: "success",
-        responsePayload: { playerCount: detailed.players.length, decisions: 0 },
-      });
     }
 
     return {
       leagueId: league.id,
-      status: `swept_lineup_${executed}_of_${lineupDecisions.length}_waivers_${waiversExecuted}_of_${waiverDecisions.length}`,
+      status: `executed_lineup_${executed}_of_${lineupRows.length}_waivers_${waiversExecuted}_of_${waiverRows.length}`,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error.";
