@@ -35,6 +35,12 @@ How to read the signals you're given:
   own — a great matchup on paper doesn't override an actual injury or
   role change, and a tough spread alone isn't a reason to bench someone
   who's otherwise clearly the best option.
+- weather (when present, outdoor games only — domes and retractable-roof
+  stadiums never carry this): real forecast for kickoff. High wind
+  (rough guide: 15+ mph) meaningfully suppresses passing volume/accuracy
+  and kicker range/accuracy; real precipitation does the same, and can
+  also mean a more run-heavy game plan. Only worth citing when it's
+  actually notable — calm, dry conditions aren't a reason to say anything.
 - recentNews (when present): a real, recent news item about this player,
   straight from beat reporters — not a summary you should take at face
   value without judgment. Weigh it like a real fantasy analyst would: not
@@ -89,6 +95,15 @@ export interface PlayerSignalContext {
   // ~a week out) or the game just isn't in team_week_odds at all.
   spread: number | null;
   gameTotal: number | null;
+  // Real forecast via Open-Meteo (lib/signals/refreshGameWeather.ts). All
+  // three null together means either an indoor/retractable-roof game
+  // (isDome true — weather is never a factor) or no forecast fetched yet
+  // for this matchup (isDome false, more than Open-Meteo's ~16-day window
+  // out, or the game just isn't in game_weather at all).
+  isDome: boolean;
+  temperatureF: number | null;
+  windMph: number | null;
+  precipitationChance: number | null;
 }
 
 export function buildUserPrompt(ctx: PlayerSignalContext): string {
@@ -97,6 +112,11 @@ export function buildUserPrompt(ctx: PlayerSignalContext): string {
     ctx.spread === null && ctx.gameTotal === null
       ? "not available"
       : `spread ${ctx.spread === null ? "—" : ctx.spread > 0 ? `+${ctx.spread}` : ctx.spread} (${ctx.spread === null ? "unknown" : ctx.spread < 0 ? "favored" : ctx.spread > 0 ? "underdog" : "pick'em"}), game total ${ctx.gameTotal ?? "—"}`;
+  const weatherLine = ctx.isDome
+    ? "indoor/retractable-roof — not a factor"
+    : ctx.temperatureF === null
+      ? "not available"
+      : `${Math.round(ctx.temperatureF)}°F, wind ${Math.round(ctx.windMph ?? 0)} mph, ${Math.round(ctx.precipitationChance ?? 0)}% precipitation chance`;
   return `Player: ${ctx.playerName} (${ctx.position}${ctx.team ? `, ${ctx.team}` : ""})
 Week ${ctx.week}, ${ctx.season} season
 
@@ -104,6 +124,7 @@ Game status: ${ctx.gameStatus ?? "none listed"}
 Injury note: ${ctx.injuryNote ?? "none"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
 Vegas: ${oddsLine}
+Weather: ${weatherLine}
 Recent news: ${ctx.recentNews ?? "none"}
 
 Notable signals: ${ctx.ambiguityReasons.length > 0 ? ctx.ambiguityReasons.join("; ") : "none — check recentNews for anything not captured by the structured signals above"}

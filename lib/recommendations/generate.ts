@@ -22,6 +22,14 @@ interface OddsRow {
   total: number | null;
 }
 
+interface WeatherRow {
+  nfl_team: string;
+  is_dome: boolean;
+  temperature_f: number | null;
+  wind_mph: number | null;
+  precipitation_chance: number | null;
+}
+
 interface SignalRow {
   sleeper_player_id: string;
   game_status: AmbiguityInput["gameStatus"];
@@ -33,9 +41,10 @@ interface SignalRow {
 
 const PAGE_SIZE = 1000;
 
-// Sportradar's injury report covers every position, but only these ever
-// show up on a standard fantasy roster — no point spending a Claude call on
-// an offensive lineman or IDP-only player nobody can start or sit.
+// ESPN's injury report (lib/espn/injuries.ts) covers every position, but
+// only these ever show up on a standard fantasy roster — no point
+// spending a Claude call on an offensive lineman or IDP-only player
+// nobody can start or sit.
 const FANTASY_RELEVANT_POSITIONS = new Set(["QB", "RB", "WR", "TE", "K", "DEF"]);
 
 async function fetchAllPages<T>(
@@ -161,6 +170,19 @@ export async function generateWeeklyRecommendations(params: {
   );
   const oddsByTeam = new Map(oddsRows.map((r) => [r.nfl_team, r]));
 
+  // Real per-game forecast (lib/signals/refreshGameWeather.ts) — same
+  // "not part of the signal_hash cache key" reasoning as odds above.
+  const weatherRows = await fetchAllPages<WeatherRow>((offset) =>
+    admin
+      .from("game_weather")
+      .select("nfl_team, is_dome, temperature_f, wind_mph, precipitation_chance")
+      .eq("season", params.season)
+      .eq("season_type", seasonType)
+      .eq("week", params.week)
+      .range(offset, offset + PAGE_SIZE - 1)
+  );
+  const weatherByTeam = new Map(weatherRows.map((r) => [r.nfl_team, r]));
+
   // A player with no ESPN injury-report presence at all (the common case
   // — most players are never on it) gets no player_weekly_signals row, not
   // a blocker to grading them: falls back to an all-null signal snapshot,
@@ -171,6 +193,7 @@ export async function generateWeeklyRecommendations(params: {
     const signal = signalsByPlayer.get(p.sleeper_player_id) ?? null;
     const news = p.espn_player_id !== null ? newsFingerprints.get(p.espn_player_id) : undefined;
     const odds = p.nfl_team !== null ? oddsByTeam.get(p.nfl_team) : undefined;
+    const weather = p.nfl_team !== null ? weatherByTeam.get(p.nfl_team) : undefined;
     const signalHash =
       signal?.signal_hash ?? computeSignalHash({ gameStatus: null, injuryNote: null, snapPct: null, snapPctPrevAvg: null });
     return {
@@ -181,6 +204,10 @@ export async function generateWeeklyRecommendations(params: {
       recentNews: news ? `${news.headline}${news.story ? ` ${news.story}` : ""}` : null,
       spread: odds?.spread ?? null,
       gameTotal: odds?.total ?? null,
+      isDome: weather?.is_dome ?? false,
+      temperatureF: weather?.temperature_f ?? null,
+      windMph: weather?.wind_mph ?? null,
+      precipitationChance: weather?.precipitation_chance ?? null,
       ambiguity: scorePlayerAmbiguity({
         playerId: p.sleeper_player_id,
         position: p.position ?? "",
@@ -217,45 +244,53 @@ export async function generateWeeklyRecommendations(params: {
 
   let generated = 0;
   let errors = 0;
-  await mapWithConcurrency(bounded, CLAUDE_CONCURRENCY, async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews, spread, gameTotal }) => {
-    try {
-      const result = await generateRecommendation({
-        playerName: player.full_name ?? player.sleeper_player_id,
-        position: player.position ?? "",
-        team: player.nfl_team ?? null,
-        season: params.season,
-        week: params.week,
-        gameStatus: signal?.game_status ?? null,
-        injuryNote: signal?.injury_note ?? null,
-        snapPct: signal?.snap_pct ?? null,
-        snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
-        ambiguityReasons: ambiguity.reasons,
-        recentNews,
-        spread,
-        gameTotal,
-      });
+  await mapWithConcurrency(
+    bounded,
+    CLAUDE_CONCURRENCY,
+    async ({ player, signal, signalHash, ambiguity, newsFingerprint, recentNews, spread, gameTotal, isDome, temperatureF, windMph, precipitationChance }) => {
+      try {
+        const result = await generateRecommendation({
+          playerName: player.full_name ?? player.sleeper_player_id,
+          position: player.position ?? "",
+          team: player.nfl_team ?? null,
+          season: params.season,
+          week: params.week,
+          gameStatus: signal?.game_status ?? null,
+          injuryNote: signal?.injury_note ?? null,
+          snapPct: signal?.snap_pct ?? null,
+          snapPctPrevAvg: signal?.snap_pct_prev_avg ?? null,
+          ambiguityReasons: ambiguity.reasons,
+          recentNews,
+          spread,
+          gameTotal,
+          isDome,
+          temperatureF,
+          windMph,
+          precipitationChance,
+        });
 
-      const { error: insertErr } = await admin.from("recommendations").insert({
-        sleeper_player_id: player.sleeper_player_id,
-        season: params.season,
-        season_type: seasonType,
-        week: params.week,
-        signal_hash: signalHash,
-        news_fingerprint: newsFingerprint,
-        is_close_call: ambiguity.isCloseCall,
-        verdict: result.verdict,
-        reasoning_markdown: result.reasoningMarkdown,
-        model: result.model,
-        prompt_tokens: result.promptTokens,
-        completion_tokens: result.completionTokens,
-      });
-      if (insertErr) throw new Error(insertErr.message);
-      generated += 1;
-    } catch (err) {
-      console.error("recommendation generation failed for", player.sleeper_player_id, err);
-      errors += 1;
+        const { error: insertErr } = await admin.from("recommendations").insert({
+          sleeper_player_id: player.sleeper_player_id,
+          season: params.season,
+          season_type: seasonType,
+          week: params.week,
+          signal_hash: signalHash,
+          news_fingerprint: newsFingerprint,
+          is_close_call: ambiguity.isCloseCall,
+          verdict: result.verdict,
+          reasoning_markdown: result.reasoningMarkdown,
+          model: result.model,
+          prompt_tokens: result.promptTokens,
+          completion_tokens: result.completionTokens,
+        });
+        if (insertErr) throw new Error(insertErr.message);
+        generated += 1;
+      } catch (err) {
+        console.error("recommendation generation failed for", player.sleeper_player_id, err);
+        errors += 1;
+      }
     }
-  });
+  );
 
   // Only real signal on how close to the cap actual runs get — no
   // production timing data existed before this feature, so this is what
