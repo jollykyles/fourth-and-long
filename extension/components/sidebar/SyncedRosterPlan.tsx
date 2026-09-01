@@ -729,7 +729,7 @@ const sectionHeaderStyle = {
 // which says nothing about whether THIS team has already been connected.
 // Without this check the banner showed on every My Team view regardless
 // of real connection state, a real bug: it kept telling already-connected,
-// Auto-Pilot-enabled users to "Connect free" as if nothing had happened.
+// Auto-Pilot-enabled users to turn Auto-Pilot on as if nothing had happened.
 function AutopilotBanner({ leagueId, teamId, leagueName }: { leagueId: string; teamId: number; leagueName: string | null }) {
   const [myLeagues, setMyLeagues] = useState<MyLeague[] | null>(null);
 
@@ -773,7 +773,7 @@ function AutopilotBanner({ leagueId, teamId, leagueName }: { leagueId: string; t
           AUTO-PILOT
         </div>
         <div style={{ fontSize: 11, color: "var(--chalk-dim)", marginTop: 2 }}>
-          Connect free — unlocks automatic management ($5/mo, optional)
+          Turn on automatic lineup/waiver management — $5/mo, optional
         </div>
       </div>
       <span style={{ flexShrink: 0, color: "var(--accent-o)", fontSize: 16 }}>→</span>
