@@ -30,6 +30,10 @@ export interface FreeAgentCandidate {
   // capture seen so far) — determines which of lib/espn/write.ts's two
   // add transactions the caller needs to send, not interchangeable.
   status: string;
+  // ESPN's own real-time "% of leagues rostering this player" — used only
+  // as a fallback signal for free agents with no preseason draft-board
+  // rank at all (see the trending-pickup branch below).
+  percentOwned: number;
 }
 
 export interface WaiverDecision {
@@ -43,10 +47,25 @@ export interface WaiverDecision {
   // Carried through so a FAAB bid-sizing caller (lib/autopilot/faabBid.ts)
   // doesn't need to re-derive ranks from the draft board a second time —
   // dropRank null means the drop candidate wasn't ranked at all, i.e. the
-  // largest possible improvement.
-  addRank: number;
+  // largest possible improvement. addRank null means the add itself has no
+  // preseason draft-board rank either — only possible via the
+  // trending-pickup fallback below (ownership%, not rank, is why it was
+  // picked), and only ever paired with a null dropRank.
+  addRank: number | null;
   dropRank: number | null;
 }
+
+// A free agent's real, current league-wide ownership% — used only as a
+// fallback for a class of add this logic previously never considered at
+// all: an in-season emergent role player who was never on the preseason
+// draft board is invisible to the rank-based comparison below no matter
+// how clearly the rest of the league has started grabbing them. Kept
+// deliberately conservative so this can't outbid a real, drafted bench
+// player on a speculative signal: only considered when NO free agent at
+// this position has a draft-board rank, and the drop candidate is itself
+// unranked too (nothing lost swapping the weakest, already-unranked bench
+// spot for a real trending pickup).
+const MIN_TRENDING_OWNERSHIP_PCT = 15;
 
 export function computeWaiverDecisions(
   bench: DecisionRosterPlayer[],
@@ -74,13 +93,31 @@ export function computeWaiverDecisions(
     const dropCandidate = withRank[0];
     if (verdictFor(dropCandidate.player.sleeperPlayerId, recommendations) === "start") continue;
 
-    const bestFreeAgent = (freeAgentsByPosition.get(position) ?? [])
+    const rankedFreeAgent = (freeAgentsByPosition.get(position) ?? [])
       .filter((fa) => fa.sleeperPlayerId)
       .map((fa) => ({ fa, rank: ranks.bySleeperId.get(fa.sleeperPlayerId!) }))
       .filter((x): x is { fa: FreeAgentCandidate; rank: number } => x.rank !== undefined)
       .sort((a, b) => a.rank - b.rank)[0];
+
+    let bestFreeAgent: { fa: FreeAgentCandidate; rank: number | null } | undefined = rankedFreeAgent;
+    let reason: string | null = null;
+
+    // Trending-pickup fallback: only reached when this position has no
+    // ranked free agent at all AND the drop candidate is itself unranked —
+    // see MIN_TRENDING_OWNERSHIP_PCT's comment for why this stays this
+    // narrow.
+    if (!bestFreeAgent && dropCandidate.rank === null) {
+      const trending = (freeAgentsByPosition.get(position) ?? [])
+        .filter((fa) => fa.percentOwned >= MIN_TRENDING_OWNERSHIP_PCT)
+        .sort((a, b) => b.percentOwned - a.percentOwned)[0];
+      if (trending) {
+        bestFreeAgent = { fa: trending, rank: null };
+        reason = `Free agent has no preseason rank but is owned in ${Math.round(trending.percentOwned)}% of leagues — a real league-wide trend — and the worst-ranked ${position} on the bench isn't ranked at all either.`;
+      }
+    }
+
     if (!bestFreeAgent) continue;
-    if (dropCandidate.rank !== null && bestFreeAgent.rank >= dropCandidate.rank) continue;
+    if (dropCandidate.rank !== null && bestFreeAgent.rank !== null && bestFreeAgent.rank >= dropCandidate.rank) continue;
 
     decisions.push({
       addEspnPlayerId: bestFreeAgent.fa.espnPlayerId,
@@ -92,9 +129,10 @@ export function computeWaiverDecisions(
       addRank: bestFreeAgent.rank,
       dropRank: dropCandidate.rank,
       reason:
-        dropCandidate.rank !== null
+        reason ??
+        (dropCandidate.rank !== null
           ? `Free agent ranked #${bestFreeAgent.rank} beats worst-ranked ${position} on the bench (#${dropCandidate.rank}).`
-          : `Free agent ranked #${bestFreeAgent.rank}; worst-ranked ${position} on the bench isn't ranked at all.`,
+          : `Free agent ranked #${bestFreeAgent.rank}; worst-ranked ${position} on the bench isn't ranked at all.`),
     });
   }
 

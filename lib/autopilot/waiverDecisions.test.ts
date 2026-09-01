@@ -29,6 +29,7 @@ function freeAgent(overrides: Partial<FreeAgentCandidate> = {}): FreeAgentCandid
     name: `FreeAgent ${id}`,
     position: "RB",
     status: "FREEAGENT",
+    percentOwned: 0,
     ...overrides,
   };
 }
@@ -166,6 +167,48 @@ describe("computeWaiverDecisions", () => {
     );
     expect(decisions).toHaveLength(2);
     expect(decisions.map((d) => d.position).sort()).toEqual(["RB", "WR"]);
+  });
+
+  it("claims an unranked, highly-owned free agent when the drop candidate is itself unranked", () => {
+    const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const trendingFa = freeAgent({ sleeperPlayerId: "fa1", name: "TrendingFA", percentOwned: 42 });
+    const decisions = computeWaiverDecisions([unrankedBench], new Map([["RB", [trendingFa]]]), [], []);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ addName: "TrendingFA", addRank: null, dropRank: null });
+    expect(decisions[0].reason).toContain("42%");
+  });
+
+  it("ignores an unranked free agent below the trending-ownership threshold", () => {
+    const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1", percentOwned: 10 });
+    const decisions = computeWaiverDecisions([unrankedBench], new Map([["RB", [fa]]]), [], []);
+    expect(decisions).toEqual([]);
+  });
+
+  it("prefers a ranked free agent over a highly-owned unranked one at the same position", () => {
+    const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const rankedFa = freeAgent({ sleeperPlayerId: "fa1", name: "RankedFA" });
+    const trendingFa = freeAgent({ sleeperPlayerId: "fa2", name: "TrendingFA", percentOwned: 90 });
+    const decisions = computeWaiverDecisions(
+      [unrankedBench],
+      new Map([["RB", [rankedFa, trendingFa]]]),
+      [],
+      [{ sleeperPlayerId: "fa1", position: "RB", rank: 50 }]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].addName).toBe("RankedFA");
+  });
+
+  it("does not use ownership% to displace a ranked bench player", () => {
+    const rankedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const trendingFa = freeAgent({ sleeperPlayerId: "fa1", percentOwned: 90 });
+    const decisions = computeWaiverDecisions(
+      [rankedBench],
+      new Map([["RB", [trendingFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }]
+    );
+    expect(decisions).toEqual([]);
   });
 
   it("passes through the free agent's ESPN status (FREEAGENT vs WAIVERS) unchanged", () => {

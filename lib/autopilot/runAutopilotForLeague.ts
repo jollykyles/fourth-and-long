@@ -195,8 +195,13 @@ export async function runAutopilotForLeague(
         // dropRank null (the drop candidate isn't ranked at all) is
         // treated as the largest possible rank improvement, same
         // direction as the rest of this project's "unranked is worse
-        // than any ranked player" convention.
-        const rankGap = decision.dropRank === null ? Infinity : Math.max(0, decision.dropRank - decision.addRank);
+        // than any ranked player" convention. addRank null only happens
+        // via waiverDecisions.ts's trending-pickup fallback (ownership%,
+        // not rank), which only ever fires alongside a null dropRank — but
+        // guarded independently here since there's no numeric gap to
+        // compute either way.
+        const rankGap =
+          decision.dropRank === null || decision.addRank === null ? Infinity : Math.max(0, decision.dropRank - decision.addRank);
         const aggressiveness: FaabAggressiveness = league.faab_bid_aggressiveness === "aggressive" ? "aggressive" : "conservative";
         faabBidAmount = computeFaabBid(Number.isFinite(rankGap) ? rankGap : 999, faabBudgetRemaining, aggressiveness);
       }
