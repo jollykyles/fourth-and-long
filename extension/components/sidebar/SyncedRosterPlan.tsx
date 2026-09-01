@@ -137,6 +137,9 @@ export function SyncedRosterPlan({
   // backendApi.ts's fetchLeagueActivity comment.
   const [leagueActivity, setLeagueActivity] = useState<LeagueActivityEntry[] | null>(null);
   const [leagueActivityError, setLeagueActivityError] = useState<string | null>(null);
+  // A standing "never touch this player" preference — mirrors the web
+  // dashboard's identical feature.
+  const [protectedIds, setProtectedIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     withTimeout(
@@ -188,6 +191,39 @@ export function SyncedRosterPlan({
       .then((data) => setLeagueActivity(data.entries))
       .catch((err) => setLeagueActivityError(err instanceof Error ? err.message : "Something went wrong."));
   }, [leagueId]);
+
+  useEffect(() => {
+    if (!leagueId) {
+      setProtectedIds(null);
+      return;
+    }
+    callBackground<{ sleeperPlayerIds: string[] }>({ type: "backend:protectedPlayers", leagueId })
+      .then((data) => setProtectedIds(new Set(data.sleeperPlayerIds)))
+      .catch(() => setProtectedIds(new Set()));
+  }, [leagueId]);
+
+  async function toggleProtect(sleeperPlayerId: string) {
+    if (!leagueId || !protectedIds) return;
+    const isProtected = protectedIds.has(sleeperPlayerId);
+    // Optimistic — a plain preference toggle, not a real ESPN transaction,
+    // so there's no busy/success phase worth showing.
+    setProtectedIds((prev) => {
+      const next = new Set(prev);
+      if (isProtected) next.delete(sleeperPlayerId);
+      else next.add(sleeperPlayerId);
+      return next;
+    });
+    try {
+      await callBackground({ type: "backend:setPlayerProtected", leagueId, sleeperPlayerId, protect: !isProtected });
+    } catch {
+      setProtectedIds((prev) => {
+        const next = new Set(prev);
+        if (isProtected) next.add(sleeperPlayerId);
+        else next.delete(sleeperPlayerId);
+        return next;
+      });
+    }
+  }
 
   // Best-effort, never lets a logging failure surface as if the roster
   // action itself failed — see backendApi.ts's logAuditEvent doc comment.
@@ -591,6 +627,8 @@ export function SyncedRosterPlan({
                 onEngineSwap={engineSwap ? () => handleEngineSwap(engineSwap) : undefined}
                 freeAgentFallback={freeAgentFallback}
                 onJumpToFreeAgents={jumpToFreeAgents}
+                isProtected={!!(p.sleeperPlayerId && protectedIds?.has(p.sleeperPlayerId))}
+                onToggleProtect={p.sleeperPlayerId ? () => toggleProtect(p.sleeperPlayerId!) : undefined}
               />
             );
           })}
@@ -622,6 +660,8 @@ export function SyncedRosterPlan({
                 matchup={matchupByEspnPlayerId.get(p.espnPlayerId)}
                 phase={phaseFor(p.espnPlayerId)}
                 locked={!entitled}
+                isProtected={!!(p.sleeperPlayerId && protectedIds?.has(p.sleeperPlayerId))}
+                onToggleProtect={p.sleeperPlayerId ? () => toggleProtect(p.sleeperPlayerId!) : undefined}
               />
             ))}
           </div>
@@ -869,6 +909,8 @@ function RosterPlayerRow({
   onEngineSwap,
   freeAgentFallback,
   onJumpToFreeAgents,
+  isProtected,
+  onToggleProtect,
 }: {
   player: SyncedRosterPlayer;
   entry: DraftBoardEntry | undefined;
@@ -887,6 +929,8 @@ function RosterPlayerRow({
   // replacement to swap in instead.
   freeAgentFallback?: WaiverSuggestion;
   onJumpToFreeAgents?: () => void;
+  isProtected?: boolean;
+  onToggleProtect?: () => void;
 }) {
   const needsHelp = (player.injuryStatus !== null && OUT_INJURY_STATUSES.has(player.injuryStatus)) || !!matchup?.onBye;
   const [newsExpanded, setNewsExpanded] = useState(false);
@@ -934,6 +978,28 @@ function RosterPlayerRow({
             </>
           )}
         </span>
+        {onToggleProtect && (
+          <button
+            onClick={onToggleProtect}
+            title={
+              isProtected
+                ? "Protected — Auto-Pilot will never bench or drop this player. Click to unprotect."
+                : "Protect this player — Auto-Pilot will never bench or drop them."
+            }
+            style={{
+              font: "700 9px var(--font-body)",
+              letterSpacing: "0.04em",
+              color: isProtected ? "var(--accent-good)" : "var(--chalk-dim)",
+              border: `1px solid ${isProtected ? "var(--accent-good)" : "var(--wire)"}`,
+              borderRadius: 4,
+              padding: "1px 4px",
+              background: "none",
+              cursor: "pointer",
+            }}
+          >
+            {isProtected ? "Protected" : "Protect"}
+          </button>
+        )}
         {matchup?.onBye && (
           <span
             style={{

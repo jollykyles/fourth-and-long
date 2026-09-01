@@ -345,4 +345,43 @@ describe("computeWaiverDecisions", () => {
     );
     expect(decisions[0].addStatus).toBe("WAIVERS");
   });
+
+  it("never proposes dropping a protected bench player, even when it's the only real candidate", () => {
+    const protectedBench = benchPlayer({ sleeperPlayerId: "protected-bench" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [protectedBench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "protected-bench", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 5 },
+      ],
+      [],
+      new Map(),
+      new Set(["protected-bench"])
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("still proposes a claim against a real unprotected bench player at the same position", () => {
+    const protectedBench = benchPlayer({ sleeperPlayerId: "protected-bench" });
+    const unprotectedBench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [protectedBench, unprotectedBench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "protected-bench", position: "RB", rank: 30 },
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 5 },
+      ],
+      [],
+      new Map(),
+      new Set(["protected-bench"])
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].dropName).toBe(unprotectedBench.name);
+  });
 });

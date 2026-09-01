@@ -288,6 +288,60 @@ describe("computeLineupDecisions — moveToIR", () => {
   });
 });
 
+describe("computeLineupDecisions — protected players", () => {
+  it("never proposes benching a protected starter, even with a clear sit verdict", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "protected-starter" });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1", projectedPoints: 20 });
+    const recommendations = [{ sleeperPlayerId: "protected-starter", verdict: "sit" as const }];
+    const { decisions, holds } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      recommendations,
+      [],
+      0,
+      new Set(["protected-starter"])
+    );
+    expect(decisions).toEqual([]);
+    expect(holds[0]).toMatchObject({ espnPlayerId: starter.espnPlayerId });
+    expect(holds[0].reason).toContain("protected");
+  });
+
+  it("never proposes a protected bench player as a swap-in replacement", () => {
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1", injuryStatus: "OUT" });
+    const protectedBench = player({ isStarter: false, position: "RB", sleeperPlayerId: "protected-bench", projectedPoints: 20 });
+    const { decisions, holds } = computeLineupDecisions(
+      [starter, protectedBench],
+      [],
+      [],
+      [],
+      0,
+      new Set(["protected-bench"])
+    );
+    expect(decisions).toEqual([]);
+    // Falls through to "no bench alternative" since the only real option is protected.
+    expect(holds[0]).toMatchObject({ espnPlayerId: starter.espnPlayerId });
+  });
+
+  it("never fills an empty slot with a protected bench player", () => {
+    const protectedBench = player({ isStarter: false, position: "RB", sleeperPlayerId: "protected-bench", projectedPoints: 20 });
+    const { decisions } = computeLineupDecisions(
+      [protectedBench],
+      [{ lineupSlotId: 2, position: "RB" }],
+      [],
+      [],
+      0,
+      new Set(["protected-bench"])
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("never moves a protected bench player to IR", () => {
+    const protectedBench = player({ isStarter: false, injuryStatus: "INJURY_RESERVE", sleeperPlayerId: "protected-bench" });
+    const { decisions } = computeLineupDecisions([protectedBench], [], [], [], 1, new Set(["protected-bench"]));
+    expect(decisions).toEqual([]);
+  });
+});
+
 describe("computeLineupDecisions — holds (why a starter was left alone)", () => {
   it("explains a starter with no bench alternative at all", () => {
     const starter = player({ isStarter: true, position: "RB" });

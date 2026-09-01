@@ -316,6 +316,20 @@ export async function fetchAutopilotActivity(leagueId: string): Promise<{ entrie
   return authedFetch(`/api/leagues/${leagueId}/autopilot-activity`);
 }
 
+// A standing, per-league "never touch this player" preference — mirrors
+// the web dashboard's identical feature. Free for any connected league,
+// not gated on entitlement (see the route's own comment).
+export async function fetchProtectedPlayers(leagueId: string): Promise<{ sleeperPlayerIds: string[] }> {
+  return authedFetch(`/api/leagues/${leagueId}/protected-players`);
+}
+
+export async function setPlayerProtected(leagueId: string, sleeperPlayerId: string, protect: boolean): Promise<{ ok: boolean }> {
+  return authedFetch(`/api/leagues/${leagueId}/protected-players`, {
+    method: protect ? "POST" : "DELETE",
+    body: JSON.stringify({ sleeperPlayerId }),
+  });
+}
+
 export interface AuditLogEntry {
   actor: "user" | "autopilot";
   espnLeagueId: string;
