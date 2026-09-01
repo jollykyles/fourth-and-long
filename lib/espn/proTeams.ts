@@ -46,3 +46,10 @@ export function espnProTeamIdToSleeperAbbr(proTeamId: number): string | null {
   if (!abbr || abbr === "FA") return null;
   return ESPN_TO_SLEEPER_ABBR[abbr] ?? abbr;
 }
+
+/** Every real NFL team's ESPN proTeamId (excludes the 0/"FA" sentinel). */
+export function allEspnProTeamIds(): number[] {
+  return Object.keys(ESPN_PRO_TEAM_ID_TO_ABBR)
+    .map(Number)
+    .filter((id) => id !== 0);
+}

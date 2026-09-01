@@ -35,6 +35,11 @@ export interface DecisionRosterPlayer {
   sleeperPlayerId: string | null;
   name: string;
   position: string | null;
+  // Sleeper-convention team abbreviation, or null for a D/ST slot's own
+  // "player" entry — only actually consulted by waiverDecisions.ts's
+  // handcuff detection (needs to know an injured starter's own NFL team to
+  // look up their real depth-chart backup).
+  team: string | null;
   lineupSlotId: number;
   isStarter: boolean;
   injuryStatus: string | null;

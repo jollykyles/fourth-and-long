@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeWaiverDecisions, type FreeAgentCandidate } from "@/lib/autopilot/waiverDecisions";
+import { computeWaiverDecisions, type FreeAgentCandidate, type DepthChartPlayer } from "@/lib/autopilot/waiverDecisions";
 import type { DecisionRosterPlayer } from "@/lib/autopilot/lineupDecisions";
 
 let nextId = 1;
@@ -10,8 +10,28 @@ function benchPlayer(overrides: Partial<DecisionRosterPlayer> = {}): DecisionRos
     sleeperPlayerId: `sleeper-${id}`,
     name: `Bench ${id}`,
     position: "RB",
+    team: null,
     lineupSlotId: 20,
     isStarter: false,
+    injuryStatus: null,
+    projectedPoints: null,
+    droppable: true,
+    onBye: false,
+    gameLocked: false,
+    ...overrides,
+  };
+}
+
+function starter(overrides: Partial<DecisionRosterPlayer> = {}): DecisionRosterPlayer {
+  const id = nextId++;
+  return {
+    espnPlayerId: id,
+    sleeperPlayerId: `starter-${id}`,
+    name: `Starter ${id}`,
+    position: "RB",
+    team: "SF",
+    lineupSlotId: 2,
+    isStarter: true,
     injuryStatus: null,
     projectedPoints: null,
     droppable: true,
@@ -209,6 +229,106 @@ describe("computeWaiverDecisions", () => {
       [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }]
     );
     expect(decisions).toEqual([]);
+  });
+
+  it("proposes a real handcuff when a starter is out and their depth-chart backup is a free agent", () => {
+    const hurtStarter = starter({ espnPlayerId: 100, name: "HurtStarter", team: "SF", injuryStatus: "OUT" });
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const handcuffFa = freeAgent({ espnPlayerId: 101, sleeperPlayerId: "fa1", name: "Handcuff" });
+    const depthChart = new Map<string, DepthChartPlayer[]>([
+      ["SF|RB", [{ espnPlayerId: 100, depthRank: 1 }, { espnPlayerId: 101, depthRank: 2 }]],
+    ]);
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [handcuffFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }],
+      [hurtStarter],
+      depthChart
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].addName).toBe("Handcuff");
+    expect(decisions[0].reason).toContain("HurtStarter");
+    expect(decisions[0].reason).toContain("out");
+  });
+
+  it("does not trigger a handcuff override for a merely questionable starter", () => {
+    const questionableStarter = starter({ espnPlayerId: 100, team: "SF", injuryStatus: "QUESTIONABLE" });
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const handcuffFa = freeAgent({ espnPlayerId: 101, sleeperPlayerId: "fa1", name: "Handcuff" });
+    const depthChart = new Map<string, DepthChartPlayer[]>([
+      ["SF|RB", [{ espnPlayerId: 100, depthRank: 1 }, { espnPlayerId: 101, depthRank: 2 }]],
+    ]);
+    // No rank data at all — if the handcuff override didn't fire, nothing
+    // should be proposed (no ranked/trending fallback available either).
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [handcuffFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }],
+      [questionableStarter],
+      depthChart
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("lets a real handcuff outbid a better-ranked unrelated free agent", () => {
+    const hurtStarter = starter({ espnPlayerId: 100, name: "HurtStarter", team: "SF", injuryStatus: "DOUBTFUL" });
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const handcuffFa = freeAgent({ espnPlayerId: 101, sleeperPlayerId: "fa1", name: "Handcuff" });
+    const betterRankedFa = freeAgent({ espnPlayerId: 102, sleeperPlayerId: "fa2", name: "BetterRanked" });
+    const depthChart = new Map<string, DepthChartPlayer[]>([
+      ["SF|RB", [{ espnPlayerId: 100, depthRank: 1 }, { espnPlayerId: 101, depthRank: 2 }]],
+    ]);
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [handcuffFa, betterRankedFa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa2", position: "RB", rank: 5 }, // ranked far better than the handcuff (unranked)
+      ],
+      [hurtStarter],
+      depthChart
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].addName).toBe("Handcuff");
+  });
+
+  it("does not propose a handcuff that isn't actually a free agent", () => {
+    const hurtStarter = starter({ espnPlayerId: 100, team: "SF", injuryStatus: "OUT" });
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    // Free-agent pool has someone else at RB, but not the real depth-chart
+    // backup (espnPlayerId 101) — no handcuff match possible.
+    const unrelatedFa = freeAgent({ espnPlayerId: 999, sleeperPlayerId: "fa1", name: "Unrelated" });
+    const depthChart = new Map<string, DepthChartPlayer[]>([
+      ["SF|RB", [{ espnPlayerId: 100, depthRank: 1 }, { espnPlayerId: 101, depthRank: 2 }]],
+    ]);
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [unrelatedFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }],
+      [hurtStarter],
+      depthChart
+    );
+    expect(decisions).toEqual([]);
+  });
+
+  it("defaults to no handcuff behavior when starters/depth charts aren't passed", () => {
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const fa = freeAgent({ sleeperPlayerId: "fa1" });
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "b1", position: "RB", rank: 80 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 5 },
+      ]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].reason).not.toContain("depth chart");
   });
 
   it("passes through the free agent's ESPN status (FREEAGENT vs WAIVERS) unchanged", () => {
