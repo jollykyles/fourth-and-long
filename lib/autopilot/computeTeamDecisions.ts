@@ -203,6 +203,7 @@ export async function computeTeamDecisions(params: {
         name: fa.name,
         position: fa.position,
         status: fa.status,
+        percentOwned: fa.percentOwned,
       }))
     );
   }
