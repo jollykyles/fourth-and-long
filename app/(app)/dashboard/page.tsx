@@ -554,6 +554,16 @@ function DashboardContent() {
   // player's row moved to a different section's array).
   const [action, setAction] = useState<{ ids: number[]; phase: "busy" | "success" } | null>(null);
   const [swapError, setSwapError] = useState<string | null>(null);
+
+  // Both belong to whichever league was active when they were set — nothing
+  // else clears them, so switching leagues used to leave a stale error
+  // banner (or a stale busy/success player highlight) describing a
+  // completely unrelated team on screen.
+  useEffect(() => {
+    setSwapError(null);
+    setAction(null);
+  }, [activeLeagueId]);
+
   // Names for players not yet on the roster (a just-submitted add's target
   // isn't in roster.players until it actually lands) — populated only from
   // free agents this session has clicked Add on. A pending claim from
