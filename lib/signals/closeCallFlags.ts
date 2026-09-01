@@ -77,7 +77,7 @@ export async function computeCloseCallFlags(
 
   const { data: signalRows } = await admin
     .from("player_weekly_signals")
-    .select("sleeper_player_id, practice_wed, practice_thu, practice_fri, game_status, snap_pct, snap_pct_prev_avg")
+    .select("sleeper_player_id, game_status, snap_pct, snap_pct_prev_avg")
     .eq("season", nflState.season)
     .eq("season_type", seasonType)
     .eq("week", nflState.week)
@@ -91,9 +91,6 @@ export async function computeCloseCallFlags(
     const ambiguity = scorePlayerAmbiguity({
       playerId: row.sleeper_player_id,
       position: positionById.get(row.sleeper_player_id) ?? "",
-      practiceWed: row.practice_wed,
-      practiceThu: row.practice_thu,
-      practiceFri: row.practice_fri,
       gameStatus: row.game_status,
       snapPct: row.snap_pct,
       snapPctPrevAvg: row.snap_pct_prev_avg,

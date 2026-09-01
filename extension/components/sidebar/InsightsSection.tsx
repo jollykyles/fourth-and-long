@@ -11,15 +11,16 @@ interface InsightsSectionProps {
   viewingOtherTeam: ViewingOtherTeam | null;
 }
 
-// Two feeds: your own roster's real timestamped signal changes (injury/
-// practice status, snap-share swings, close-call status flips — see
+// Two feeds: your own roster's real timestamped signal changes (injury
+// status, snap-share swings, close-call status flips — see
 // lib/signals/playerSignalEvents.ts for what counts as a real change, never
 // a fabricated headline), and league-wide draft-board rank movement
 // ("rising stars" worth drafting). Both only ever report real observed
-// data — there's no real sports-news source wired into this project, and
-// Sportradar's official injury/practice-report feed is confirmed empty
-// during preseason, so an empty feed here means exactly that: nothing real
-// has happened yet, not that something's broken.
+// data (ESPN's own public injuries feed, lib/espn/injuries.ts, as of this
+// comment — replaced an earlier Sportradar integration whose trial key
+// turned out to have no access to the live season at all), so an empty
+// feed here means exactly that: nothing real has happened yet, not that
+// something's broken.
 export function InsightsSection({ rosterPlayers, viewingOtherTeam }: InsightsSectionProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>

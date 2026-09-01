@@ -1,9 +1,9 @@
-import type { PracticeStatus, GameStatus } from "@/lib/signals/sportradar";
-
 // Deterministic, zero-LLM-cost scoring — see the plan's cost-control section.
 // A player only reaches Claude if one of these fires; everyone else gets no
 // generated text at all. Tune the thresholds here from real beta feedback,
 // not guesses — see build step 9.
+
+export type GameStatus = "questionable" | "doubtful" | "out" | null;
 
 const SNAP_SHARE_SWING_THRESHOLD = 0.15; // 15 percentage points
 const TIMESHARE_BAND = 0.1; // two players within 10pts of each other
@@ -12,9 +12,6 @@ const TIMESHARE_CEILING = 0.65; // neither player has "clearly the starter" volu
 export interface AmbiguityInput {
   playerId: string;
   position: string; // "RB" | "WR" | "TE" | ...
-  practiceWed: PracticeStatus;
-  practiceThu: PracticeStatus;
-  practiceFri: PracticeStatus;
   gameStatus: GameStatus;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
@@ -24,8 +21,7 @@ export interface AmbiguityInput {
   // Auto-Pilot-managed roster (news coverage is scoped there for now, see
   // that file's own comment). Any notable item is its own close-call
   // trigger, same standing as a game-status change — real news breaks
-  // regardless of whether it also happens to move a practice report or
-  // snap share.
+  // regardless of whether it also happens to move a snap share.
   recentNewsHeadline?: string | null;
 }
 
@@ -36,29 +32,25 @@ export interface AmbiguityResult {
 
 const FLEX_ELIGIBLE_POSITIONS = new Set(["RB", "WR", "TE"]);
 
-function practiceTrendChanged(input: AmbiguityInput): boolean {
-  const days = [input.practiceWed, input.practiceThu, input.practiceFri].filter(
-    (d): d is Exclude<PracticeStatus, null> => d !== null
-  );
-  return new Set(days).size > 1;
-}
-
 function snapShareSwung(input: AmbiguityInput): boolean {
   if (input.snapPct === null || input.snapPctPrevAvg === null) return false;
   return Math.abs(input.snapPct - input.snapPctPrevAvg) >= SNAP_SHARE_SWING_THRESHOLD;
 }
 
-/** Per-player checks only — game status, practice trend, snap-share swing. */
+/**
+ * Per-player checks only — game status (from lib/espn/injuries.ts, via
+ * lib/signals/refresh.ts) and snap-share swing. Deliberately does NOT
+ * trigger on injuryNote presence alone: a real capture showed over half of
+ * ESPN's whole-league injury report is status "Active" (cleared, often
+ * stale backstory text) — the gameStatus check already covers "this is a
+ * real current concern"; injuryNote is passed to Claude as extra context
+ * once a player's already in front of it, not as its own trigger.
+ */
 export function scorePlayerAmbiguity(input: AmbiguityInput): AmbiguityResult {
   const reasons: string[] = [];
 
-  if (input.gameStatus === "questionable" || input.gameStatus === "doubtful") {
+  if (input.gameStatus === "questionable" || input.gameStatus === "doubtful" || input.gameStatus === "out") {
     reasons.push(`Game status: ${input.gameStatus}`);
-  }
-  if (practiceTrendChanged(input)) {
-    reasons.push(
-      `Practice trend: Wed ${input.practiceWed ?? "—"} → Thu ${input.practiceThu ?? "—"} → Fri ${input.practiceFri ?? "—"}`
-    );
   }
   if (snapShareSwung(input)) {
     const from = Math.round((input.snapPctPrevAvg as number) * 100);

@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { scorePlayerAmbiguity } from "@/lib/signals/ambiguity";
-import type { PracticeStatus, GameStatus } from "@/lib/signals/sportradar";
+import type { GameStatus } from "@/lib/signals/ambiguity";
 
 // Same threshold scorePlayerAmbiguity already uses to decide a snap-share
 // swing is real, reused here instead of picking a second number — so
@@ -9,13 +9,11 @@ import type { PracticeStatus, GameStatus } from "@/lib/signals/sportradar";
 // what counts as meaningful.
 const SNAP_SHARE_SWING_THRESHOLD = 0.15;
 
-export type SignalMetric = "practice_wed" | "practice_thu" | "practice_fri" | "game_status" | "snap_pct" | "close_call";
+export type SignalMetric = "game_status" | "injury_note" | "snap_pct" | "close_call";
 
 export interface SignalSnapshot {
-  practiceWed: PracticeStatus;
-  practiceThu: PracticeStatus;
-  practiceFri: PracticeStatus;
   gameStatus: GameStatus;
+  injuryNote: string | null;
   snapPct: number | null;
   snapPctPrevAvg: number | null;
 }
@@ -60,10 +58,8 @@ export function diffSignalEvents(
     events.push({ ...base, metric, previous_value: prevValue, new_value: newValue });
   }
 
-  logIfChanged("practice_wed", previous.practiceWed, current.practiceWed);
-  logIfChanged("practice_thu", previous.practiceThu, current.practiceThu);
-  logIfChanged("practice_fri", previous.practiceFri, current.practiceFri);
   logIfChanged("game_status", previous.gameStatus, current.gameStatus);
+  logIfChanged("injury_note", previous.injuryNote, current.injuryNote);
 
   if (
     previous.snapPct !== null &&
@@ -76,9 +72,6 @@ export function diffSignalEvents(
   const ambiguityInput = (s: SignalSnapshot) => ({
     playerId: context.sleeperPlayerId,
     position: "",
-    practiceWed: s.practiceWed,
-    practiceThu: s.practiceThu,
-    practiceFri: s.practiceFri,
     gameStatus: s.gameStatus,
     snapPct: s.snapPct,
     snapPctPrevAvg: s.snapPctPrevAvg,
