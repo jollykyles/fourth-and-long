@@ -1,0 +1,31 @@
+name: Refresh NFL odds
+
+# Calls app/api/cron/refresh-odds, which pulls DraftKings spreads/totals
+# from The Odds API (the-odds-api.com) and stores them in team_week_odds.
+#
+# Budget: free "Starter" tier is 500 credits/month; cost = markets x
+# regional-equivalent. This route requests markets=spreads,totals with
+# bookmakers=draftkings (1 bookmaker = 1 regional-equivalent), so each
+# call costs 2 credits. Scheduled hourly, 7am-10pm ET, but only on real
+# NFL game days (Thu/Sun/Mon) — no point spending credits on a Tuesday
+# when nothing's happening. ~15 hours x 3 days/week x ~4.33 weeks/month x
+# 2 credits = ~390 credits/month, leaving real margin under 500.
+#
+# Times below are UTC, based on EST (UTC-5) as the baseline since most of
+# the NFL season runs Oct-Jan — during EDT (roughly Sep and Feb) this
+# window shifts an hour earlier in local time, which doesn't change the
+# credit count, just which local hours it lands on.
+on:
+  schedule:
+    - cron: "0 0-2,12-23 * * 0,1,4" # Sun(0), Mon(1), Thu(4)
+  workflow_dispatch: {} # manual "Run workflow" button, for testing
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call refresh-odds
+        run: |
+          curl --fail --show-error --max-time 30 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/refresh-odds"

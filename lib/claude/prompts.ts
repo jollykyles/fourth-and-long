@@ -19,6 +19,18 @@ How to read the signals you're given:
 - snapPct / snapPctPrevAvg: this week's offensive snap share vs. the
   player's trailing 3-game average. A swing here can mean a role change
   (bigger or smaller role) independent of any injury.
+- spread / gameTotal (when present): DraftKings' own market lines for this
+  player's game. spread is relative to THIS player's team — negative means
+  their team is favored, positive means underdog, and the number is the
+  margin. gameTotal is the combined points both teams are projected to
+  score. Use these for game-script reasoning: a big favorite with a low
+  total implies a run-heavy, clock-control game (helps a lead back, hurts
+  garbage-time receiving volume); a big underdog in a high-total game
+  implies a lot of pass volume, often in the second half once the game is
+  out of hand. Treat this as real signal, not the deciding factor on its
+  own — a great matchup on paper doesn't override an actual injury or
+  role change, and a tough spread alone isn't a reason to bench someone
+  who's otherwise clearly the best option.
 - recentNews (when present): a real, recent news item about this player,
   straight from beat reporters — not a summary you should take at face
   value without judgment. Weigh it like a real fantasy analyst would: not
@@ -68,16 +80,26 @@ export interface PlayerSignalContext {
   // newsFingerprint.ts), or null when there's none / this player isn't
   // covered this phase (see that file's own scope note).
   recentNews: string | null;
+  // DraftKings lines via The Odds API (lib/odds/refreshOdds.ts). Null
+  // when odds haven't been fetched yet for this matchup (e.g. more than
+  // ~a week out) or the game just isn't in team_week_odds at all.
+  spread: number | null;
+  gameTotal: number | null;
 }
 
 export function buildUserPrompt(ctx: PlayerSignalContext): string {
   const pct = (n: number | null) => (n === null ? "unknown" : `${Math.round(n * 100)}%`);
+  const oddsLine =
+    ctx.spread === null && ctx.gameTotal === null
+      ? "not available"
+      : `spread ${ctx.spread === null ? "—" : ctx.spread > 0 ? `+${ctx.spread}` : ctx.spread} (${ctx.spread === null ? "unknown" : ctx.spread < 0 ? "favored" : ctx.spread > 0 ? "underdog" : "pick'em"}), game total ${ctx.gameTotal ?? "—"}`;
   return `Player: ${ctx.playerName} (${ctx.position}${ctx.team ? `, ${ctx.team}` : ""})
 Week ${ctx.week}, ${ctx.season} season
 
 Practice: Wed ${ctx.practiceWed ?? "—"} / Thu ${ctx.practiceThu ?? "—"} / Fri ${ctx.practiceFri ?? "—"}
 Game status: ${ctx.gameStatus ?? "none listed"}
 Snap share: ${pct(ctx.snapPct)} this week vs. ${pct(ctx.snapPctPrevAvg)} trailing average
+Vegas: ${oddsLine}
 Recent news: ${ctx.recentNews ?? "none"}
 
 Notable signals: ${ctx.ambiguityReasons.length > 0 ? ctx.ambiguityReasons.join("; ") : "none — check recentNews for anything not captured by the structured signals above"}
