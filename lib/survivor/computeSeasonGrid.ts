@@ -68,12 +68,25 @@ function winProbabilityFromRatings(myRating: number, oppRating: number, isHome: 
 // same judgment already exists for this week's starting QB/RB1, instead of
 // trusting a narrower signal a second, less reliable way.
 //
-// Scoped to QB1 and RB1 specifically (team_depth_charts only tracks
+// Scoped to QB and RB specifically (team_depth_charts only tracks
 // QB/RB/TE — see that table's own comment on why WR is excluded) — QB and
 // true bell-cow RBs are the two positions where losing the starter has a
 // real, defensible team-strength impact; WR/TE value is far more system-
 // and target-distribution-dependent, too uncertain to assign one
 // confident constant to.
+//
+// Deliberately checks EVERY depth-chart rank for the position, not just
+// rank 1 — real bug caught live: ESPN's own depth chart is self-correcting,
+// so a player who's actually out gets DEMOTED, not removed (confirmed
+// live: Josh Jacobs, Green Bay's real RB1 before his Commissioner's
+// Exempt List placement, is now listed at RB depth_rank 4, with MarShawn
+// Lloyd promoted to RB1 — MarShawn Lloyd himself is obviously not "out").
+// Checking only rank 1 would therefore NEVER catch the exact case this
+// discount exists for. The "cannot-play" verdict itself (see below) is
+// already the real significance filter — a truly irrelevant deep-bench
+// player is very unlikely to have one, since generateWeeklyRecommendations
+// only runs on fantasy-relevant players to begin with — so relaxing the
+// rank filter doesn't meaningfully risk false positives.
 const CANNOT_PLAY_DISCOUNT_POINTS: Record<"QB" | "RB", number> = { QB: 6, RB: 3 };
 
 async function getKeyPlayerCannotPlayDiscounts(
@@ -82,11 +95,7 @@ async function getKeyPlayerCannotPlayDiscounts(
   week: number
 ): Promise<Map<string, number>> {
   const [{ data: depthChartRows }, injuries] = await Promise.all([
-    admin
-      .from("team_depth_charts")
-      .select("nfl_team, position, espn_player_id")
-      .in("position", ["QB", "RB"])
-      .eq("depth_rank", 1),
+    admin.from("team_depth_charts").select("nfl_team, position, espn_player_id").in("position", ["QB", "RB"]),
     getLeagueInjuries().catch(() => []),
   ]);
   const rows = (depthChartRows ?? []) as Array<{ nfl_team: string; position: "QB" | "RB"; espn_player_id: number }>;
@@ -117,14 +126,22 @@ async function getKeyPlayerCannotPlayDiscounts(
     injuries.filter((i) => i.status === "Injured Reserve" || i.status === "Suspension").map((i) => i.espnPlayerId)
   );
 
-  const discountByTeam = new Map<string, number>();
+  // One discount per (team, position) — even if a team somehow has two
+  // real cannot-play RBs at once, that's still "lost our best RB" for
+  // this model's purposes, not double the penalty.
+  const discountByTeamPosition = new Map<string, number>();
   for (const row of rows) {
     const sleeperId = sleeperIdByEspnId.get(row.espn_player_id);
     const outByVerdict = sleeperId ? cannotPlaySleeperIds.has(sleeperId) : false;
     const outByRawStatus = rawLongTermOutEspnIds.has(row.espn_player_id);
     if (!outByVerdict && !outByRawStatus) continue;
-    const existing = discountByTeam.get(row.nfl_team) ?? 0;
-    discountByTeam.set(row.nfl_team, existing + CANNOT_PLAY_DISCOUNT_POINTS[row.position]);
+    discountByTeamPosition.set(`${row.nfl_team}|${row.position}`, CANNOT_PLAY_DISCOUNT_POINTS[row.position]);
+  }
+
+  const discountByTeam = new Map<string, number>();
+  for (const [key, points] of discountByTeamPosition) {
+    const team = key.split("|")[0];
+    discountByTeam.set(team, (discountByTeam.get(team) ?? 0) + points);
   }
   return discountByTeam;
 }
