@@ -16,7 +16,10 @@ export async function GET(req: Request) {
       .from("leagues")
       .select("id, user_id, platform, league_name, season, autopilot_enabled, espn_league_id, espn_team_id, is_active, created_at")
       .order("created_at", { ascending: false }),
-    supabase.from("profiles").select("id, email, is_admin, autopilot_admin_grant, created_at").order("created_at", { ascending: false }),
+    supabase
+      .from("profiles")
+      .select("id, email, is_admin, autopilot_admin_grant, survivor_access_approved, survivor_access_requested_at, created_at")
+      .order("created_at", { ascending: false }),
     supabase.from("app_settings").select("signups_enabled, season_pass_expires_at").eq("id", 1).single(),
   ]);
 

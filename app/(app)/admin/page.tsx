@@ -21,6 +21,8 @@ interface AdminProfile {
   email: string;
   is_admin: boolean;
   autopilot_admin_grant: boolean;
+  survivor_access_approved: boolean;
+  survivor_access_requested_at: string | null;
   created_at: string;
 }
 
@@ -97,10 +99,11 @@ export default function AdminPage() {
     }
   }
 
-  async function toggleUserFlag(profile: AdminProfile, field: "isAdmin" | "autopilotAdminGrant") {
+  async function toggleUserFlag(profile: AdminProfile, field: "isAdmin" | "autopilotAdminGrant" | "survivorAccessApproved") {
     setBusyId(profile.id + field);
     try {
-      const current = field === "isAdmin" ? profile.is_admin : profile.autopilot_admin_grant;
+      const current =
+        field === "isAdmin" ? profile.is_admin : field === "autopilotAdminGrant" ? profile.autopilot_admin_grant : profile.survivor_access_approved;
       const res = await fetch(`/api/admin/users/${profile.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -249,6 +252,15 @@ export default function AdminPage() {
                   Auto-Pilot grant {p.autopilot_admin_grant ? "on" : "off"}
                 </button>
                 <button
+                  onClick={() => toggleUserFlag(p, "survivorAccessApproved")}
+                  disabled={busyId === p.id + "survivorAccessApproved"}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    p.survivor_access_approved ? "bg-accent text-board-deep" : "bg-board text-chalk-dim"
+                  }`}
+                >
+                  Survivor {p.survivor_access_approved ? "on" : "off"}
+                </button>
+                <button
                   onClick={() => toggleUserFlag(p, "isAdmin")}
                   disabled={busyId === p.id + "isAdmin"}
                   className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
@@ -262,6 +274,36 @@ export default function AdminPage() {
           ))}
         </ul>
       </section>
+
+      {data.profiles.some((p) => p.survivor_access_requested_at && !p.survivor_access_approved) && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Survivor Pool — pending requests</h2>
+          <ul className="stagger-children flex flex-col gap-2">
+            {data.profiles
+              .filter((p) => p.survivor_access_requested_at && !p.survivor_access_approved)
+              .map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 rounded-card-lg border border-accent/30 bg-accent-dim px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-chalk">{p.email}</div>
+                    <div className="mt-0.5 text-xs text-chalk-dim">
+                      Requested {new Date(p.survivor_access_requested_at as string).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => toggleUserFlag(p, "survivorAccessApproved")}
+                    disabled={busyId === p.id + "survivorAccessApproved"}
+                    className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-board-deep transition-colors disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
 
       <section className="flex flex-col gap-3">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-chalk-faint">Leagues</h2>
