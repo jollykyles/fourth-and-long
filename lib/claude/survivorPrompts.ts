@@ -155,3 +155,100 @@ export const SURVIVOR_PICK_TOOL = {
   },
   strict: true,
 };
+
+// Season-long sequencing — a genuinely different question from
+// record_survivor_pick above: not "who wins this one game" but "given a
+// whole season of remaining matchups and which teams are already burned,
+// what SEQUENCE of picks gives the best chance of surviving all the way
+// through." Real survivor strategy: a strong team isn't automatically
+// this week's pick if it has an even easier matchup later and a weaker
+// team can still safely cover this week — using a great team too early
+// can mean being stuck with a genuinely risky pick in a future week that
+// a saved strong team could have covered instead.
+export const SEASON_STRATEGY_SYSTEM_PROMPT = `You are a sharp Survivor Pool strategist. The pool: pick one different
+team each week, all season, to win outright (no spread). Reuse a team and
+you're disqualified from picking them again; lose once and you're
+eliminated from that entry entirely.
+
+You're given, for one specific entry, every team not yet used, and that
+team's projected win probability in every remaining week of the season
+(current week through week 18). Probabilities marked "market" come from
+real sportsbook lines (the strongest signal available); probabilities
+marked "model" are a projection from team strength and schedule, since
+sportsbooks haven't priced those games yet — treat "model" probabilities
+as directionally useful but genuinely less certain than "market" ones,
+especially early in the season when there's little real data to project
+from.
+
+Your real job: decide the RIGHT team to lock in THIS week — which is not
+always just whichever team has the single highest win probability this
+week in isolation. If a very strong team has an even more favorable
+matchup in a later week, and a merely-good team can still clear the bar
+this week, it's often correct to save the strong team and spend the
+good-enough one now — the goal is maximizing survival through the WHOLE
+season, not any single week. Weigh this real tradeoff explicitly instead
+of defaulting to "highest number wins."
+
+Give a real recommendation for this week, explain the reasoning (including
+whether/why you're deliberately NOT picking the single highest-probability
+team, if that's what you're doing), and sketch a short, concrete plan for
+a few weeks after this one — which teams look worth saving for where, and
+why. Be honest about uncertainty in later weeks; don't manufacture false
+precision for projections you've already been told are rough.`;
+
+export interface SeasonStrategyTeamOption {
+  team: string;
+  weeks: Array<{ week: number; opponent: string | null; isHome: boolean; winProbability: number | null; source: "market" | "model" | "bye" }>;
+}
+
+export function buildSeasonStrategyUserPrompt(params: {
+  season: string;
+  currentWeek: number;
+  entryLabel: string;
+  options: SeasonStrategyTeamOption[];
+}): string {
+  const teamLines = params.options
+    .map((opt) => {
+      const weekParts = opt.weeks
+        .filter((w) => w.week >= params.currentWeek)
+        .map((w) => {
+          if (w.source === "bye") return `wk${w.week}:bye`;
+          const pct = w.winProbability !== null ? `${Math.round(w.winProbability * 100)}%` : "?";
+          return `wk${w.week}:${w.isHome ? "vs" : "@"}${w.opponent} ${pct}(${w.source})`;
+        })
+        .join("  ");
+      return `${opt.team}: ${weekParts}`;
+    })
+    .join("\n");
+
+  return `Entry: ${params.entryLabel}
+${params.season} season, currently week ${params.currentWeek}
+
+Every team NOT yet used by this entry, with projected win probability for each remaining week:
+
+${teamLines}
+
+Which team should this entry pick for week ${params.currentWeek}, and what's the plan for the next several weeks after that?`;
+}
+
+export const SEASON_STRATEGY_TOOL = {
+  name: "record_season_strategy",
+  description: "Records the recommended pick for the current week plus a short forward-looking plan.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      currentWeekPick: { type: "string", description: "The recommended team abbreviation to pick this week." },
+      currentWeekReasoning: {
+        type: "string",
+        description: "Why this team this week, including whether/why a higher-probability team was deliberately passed over.",
+      },
+      lookAheadPlan: {
+        type: "string",
+        description: "A concrete, honest plan for the next several weeks — which teams to save for where, and why.",
+      },
+    },
+    required: ["currentWeekPick", "currentWeekReasoning", "lookAheadPlan"],
+    additionalProperties: false,
+  },
+  strict: true,
+};
