@@ -242,7 +242,7 @@ export default function SurvivorPage() {
                 </div>
                 <p className="text-sm text-chalk">{game.verdict.reasoning}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {game.verdict.citedSignals.map((s, i) => (
+                  {(game.verdict.citedSignals ?? []).map((s, i) => (
                     <span key={i} className="rounded-full bg-board px-2 py-0.5 text-xs text-chalk-dim">
                       {s}
                     </span>
