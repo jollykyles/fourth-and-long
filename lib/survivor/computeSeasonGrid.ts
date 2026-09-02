@@ -3,9 +3,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getNflState } from "@/lib/sleeper/client";
 import { SLEEPER_TO_SCHEMA_SEASON_TYPE } from "@/lib/signals/closeCallFlags";
 import { refreshOdds } from "@/lib/odds/refreshOdds";
-import { getAllTeamRecordStats, type TeamRecordStats } from "@/lib/espn/teamStats";
 import { allEspnProTeamIds, espnProTeamIdToSleeperAbbr } from "@/lib/espn/proTeams";
 import { getEspnProTeamSchedules } from "@/lib/espn/proTeamSchedules";
+import { getAllTeamGameResults } from "@/lib/espn/teamGameResults";
+import { computeSRS } from "@/lib/survivor/computeSRS";
+import { getLeagueInjuries } from "@/lib/espn/injuries";
 import { generateSeasonStrategy } from "@/lib/claude/generateSeasonStrategy";
 
 export interface SeasonGridCell {
@@ -38,38 +40,61 @@ const HOME_FIELD_POINTS = 2.0;
 // conversion, not an arbitrary constant. Verified against real DraftKings
 // moneyline-vs-spread pairs before choosing this coefficient.
 const LOGISTIC_SCALE = 0.155;
+// A commonly-cited real range for the value gap between a starting NFL QB
+// and their backup (analytics estimates generally land in the 3-8 point
+// range depending on the specific players) — applied to EVERY remaining
+// week once a team's real QB1 is confirmed out long-term, not just the
+// week the news breaks, since a season-ending injury is a durable team-
+// strength change the market itself won't fully price in until each
+// individual week gets close.
+const QB1_SEASON_ENDING_DISCOUNT = 6;
 
-// Real bug caught via live output before shipping: ESPN's own
-// `differential` stat field (lib/espn/teamStats.ts) is the SEASON TOTAL
-// point differential, not a per-game figure — confirmed by cross-checking
-// a real response (Seattle: avgPointsFor 10.67, avgPointsAgainst 15.0,
-// gamesPlayed 3, differential -13.0 = exactly 3 * (10.67-15.0), not the
-// per-game -4.33 the model needs). Using the raw field produced wildly
-// overconfident probabilities (0.04% / 99.9% for a real week 5 matchup) —
-// fixed by computing per-game differential directly from the two
-// already-per-game fields instead of trusting the field name.
-function modelWinProbability(myStats: TeamRecordStats | undefined, oppStats: TeamRecordStats | undefined, isHome: boolean): number | null {
-  if (!myStats || !oppStats || myStats.avgPointsFor === null || myStats.avgPointsAgainst === null) return null;
-  if (oppStats.avgPointsFor === null || oppStats.avgPointsAgainst === null) return null;
-  const myPerGame = myStats.avgPointsFor - myStats.avgPointsAgainst;
-  const oppPerGame = oppStats.avgPointsFor - oppStats.avgPointsAgainst;
-  const marginEdge = myPerGame - oppPerGame + (isHome ? HOME_FIELD_POINTS : -HOME_FIELD_POINTS);
+function winProbabilityFromRatings(myRating: number, oppRating: number, isHome: boolean): number {
+  const marginEdge = myRating - oppRating + (isHome ? HOME_FIELD_POINTS : -HOME_FIELD_POINTS);
   const raw = 1 / (1 + Math.exp(-LOGISTIC_SCALE * marginEdge));
   // No NFL matchup is realistically ever this lopsided given real
   // single-game variance — a sanity clamp so early-season noise (a team
   // with 1-2 games played) can't produce a falsely absolute-looking
-  // number even when the raw formula would technically allow it.
+  // number even when the raw formula would technically allow it. Real
+  // bug this caught before shipping: an earlier, unadjusted version of
+  // this model hit 99.9%/0.04% for a real week 5 matchup.
   return Math.min(0.95, Math.max(0.05, raw));
+}
+
+// Real, current teams whose starting QB (team_depth_charts, depth_rank 1
+// at QB) is out long-term — "Injured Reserve" or "Suspension" specifically
+// (not a plain "Out", which usually just means this week and is already
+// what the market itself prices in for the current week's odds). Confirmed
+// live these are genuinely distinct status strings ESPN's public injury
+// feed reports, not something the fantasy pipeline's own normalized
+// game_status preserves (that collapses Out/IR/Suspension into one "out"
+// bucket, which loses exactly the distinction this needs).
+async function getQb1LongTermOutTeams(admin: ReturnType<typeof createAdminClient>): Promise<Set<string>> {
+  const [{ data: depthChartRows }, injuries] = await Promise.all([
+    admin.from("team_depth_charts").select("nfl_team, espn_player_id").eq("position", "QB").eq("depth_rank", 1),
+    getLeagueInjuries().catch(() => []),
+  ]);
+  const longTermOutPlayerIds = new Set(
+    injuries.filter((i) => i.status === "Injured Reserve" || i.status === "Suspension").map((i) => i.espnPlayerId)
+  );
+  const affectedTeams = new Set<string>();
+  for (const row of depthChartRows ?? []) {
+    if (longTermOutPlayerIds.has(row.espn_player_id)) affectedTeams.add(row.nfl_team);
+  }
+  return affectedTeams;
 }
 
 // Real, full end-to-end pipeline for the season-long strategy view: the
 // real 18-week schedule (lib/espn/proTeamSchedules.ts, already built and
 // confirmed live to cover the whole season, not just the current week),
-// real team strength (lib/espn/teamStats.ts), real market odds where
-// they exist yet (an on-demand moneyline refresh, same low-cadence
-// reasoning as lib/survivor/computeWeeklyAnalysis.ts's own), and a model
-// projection everywhere else. One Claude call synthesizes the whole grid
-// into an actual sequencing recommendation — not 32*18 individual calls.
+// real strength-of-schedule-adjusted team ratings (lib/survivor/
+// computeSRS.ts, built from real completed-game results — see
+// lib/espn/teamGameResults.ts — rather than raw, opponent-blind point
+// differential), real market odds where they exist yet (an on-demand
+// moneyline refresh, same low-cadence reasoning as lib/survivor/
+// computeWeeklyAnalysis.ts's own), and a model projection everywhere
+// else. One Claude call synthesizes the whole grid into an actual
+// sequencing recommendation — not 32*18 individual calls.
 export async function computeSeasonGrid(entryLabel: string, usedTeams: string[]): Promise<SeasonGridResult> {
   const admin = createAdminClient();
   const nflState = await getNflState();
@@ -85,11 +110,14 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     await refreshOdds(oddsApiKey, true).catch((err) => console.error("computeSeasonGrid: moneyline refresh failed", err));
   }
 
-  const [schedules, teamStats, { data: allOddsRows }] = await Promise.all([
+  const [schedules, gameResultsByTeam, qb1OutTeams, { data: allOddsRows }] = await Promise.all([
     getEspnProTeamSchedules(seasonYear),
-    getAllTeamRecordStats(allEspnProTeamIds()),
+    getAllTeamGameResults(allEspnProTeamIds()),
+    getQb1LongTermOutTeams(admin),
     admin.from("team_week_odds").select("nfl_team, week, moneyline").eq("season", season).eq("season_type", seasonType).not("moneyline", "is", null),
   ]);
+
+  const srsRatings = computeSRS(gameResultsByTeam);
 
   // (team, week) -> raw decimal moneyline, for whatever weeks The Odds
   // API has actually priced right now (current week, occasionally next).
@@ -98,7 +126,6 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     moneylineByTeamWeek.set(`${row.nfl_team}|${row.week}`, row.moneyline);
   }
 
-  const statsByTeam = teamStats;
   const grid: SeasonGrid = {};
 
   for (const proTeamId of allEspnProTeamIds()) {
@@ -106,6 +133,7 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     if (!abbr) continue;
     const opponents = schedules.opponentByProTeamId.get(proTeamId);
     const weekCells: Record<number, SeasonGridCell> = {};
+    const myRating = (srsRatings.get(abbr) ?? 0) - (qb1OutTeams.has(abbr) ? QB1_SEASON_ENDING_DISCOUNT : 0);
 
     for (const week of WEEKS) {
       const weekly = opponents?.get(week);
@@ -127,9 +155,8 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
         continue;
       }
 
-      const myStats: TeamRecordStats | undefined = statsByTeam.get(abbr);
-      const oppStats: TeamRecordStats | undefined = statsByTeam.get(opponentAbbr);
-      const winProbability = modelWinProbability(myStats, oppStats, weekly.isHome);
+      const oppRating = (srsRatings.get(opponentAbbr) ?? 0) - (qb1OutTeams.has(opponentAbbr) ? QB1_SEASON_ENDING_DISCOUNT : 0);
+      const winProbability = winProbabilityFromRatings(myRating, oppRating, weekly.isHome);
       weekCells[week] = { opponent: opponentAbbr, isHome: weekly.isHome, winProbability, source: "model" };
     }
     grid[abbr] = weekCells;
