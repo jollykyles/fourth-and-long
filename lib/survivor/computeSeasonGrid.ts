@@ -40,14 +40,6 @@ const HOME_FIELD_POINTS = 2.0;
 // conversion, not an arbitrary constant. Verified against real DraftKings
 // moneyline-vs-spread pairs before choosing this coefficient.
 const LOGISTIC_SCALE = 0.155;
-// A commonly-cited real range for the value gap between a starting NFL QB
-// and their backup (analytics estimates generally land in the 3-8 point
-// range depending on the specific players) — applied to EVERY remaining
-// week once a team's real QB1 is confirmed out long-term, not just the
-// week the news breaks, since a season-ending injury is a durable team-
-// strength change the market itself won't fully price in until each
-// individual week gets close.
-const QB1_SEASON_ENDING_DISCOUNT = 6;
 
 function winProbabilityFromRatings(myRating: number, oppRating: number, isHome: boolean): number {
   const marginEdge = myRating - oppRating + (isHome ? HOME_FIELD_POINTS : -HOME_FIELD_POINTS);
@@ -61,27 +53,80 @@ function winProbabilityFromRatings(myRating: number, oppRating: number, isHome: 
   return Math.min(0.95, Math.max(0.05, raw));
 }
 
-// Real, current teams whose starting QB (team_depth_charts, depth_rank 1
-// at QB) is out long-term — "Injured Reserve" or "Suspension" specifically
-// (not a plain "Out", which usually just means this week and is already
-// what the market itself prices in for the current week's odds). Confirmed
-// live these are genuinely distinct status strings ESPN's public injury
-// feed reports, not something the fantasy pipeline's own normalized
-// game_status preserves (that collapses Out/IR/Suspension into one "out"
-// bucket, which loses exactly the distinction this needs).
-async function getQb1LongTermOutTeams(admin: ReturnType<typeof createAdminClient>): Promise<Set<string>> {
+// Real gap found and fixed after a direct user question: raw ESPN status
+// strings ("Injured Reserve"/"Suspension") don't cover every real
+// long-term-out mechanism — confirmed live via a real, current case (Josh
+// Jacobs, Green Bay's real RB1, on the Commissioner's Exempt List after
+// being charged with two misdemeanors) that ESPN's structured feed simply
+// reports as "Out", identical to a routine one-week absence, with the real
+// story only in the free-text injury note. Rather than re-deriving that
+// judgment with more string-matching, this reuses the fantasy pipeline's
+// own already-computed verdict (lib/recommendations/generate.ts) — Claude
+// already read that exact free text and correctly assigned "cannot-play"
+// ("Jacobs was placed on the Commissioner's Exempt List... cannot practice
+// or play... categorically unavailable"), so this just asks whether that
+// same judgment already exists for this week's starting QB/RB1, instead of
+// trusting a narrower signal a second, less reliable way.
+//
+// Scoped to QB1 and RB1 specifically (team_depth_charts only tracks
+// QB/RB/TE — see that table's own comment on why WR is excluded) — QB and
+// true bell-cow RBs are the two positions where losing the starter has a
+// real, defensible team-strength impact; WR/TE value is far more system-
+// and target-distribution-dependent, too uncertain to assign one
+// confident constant to.
+const CANNOT_PLAY_DISCOUNT_POINTS: Record<"QB" | "RB", number> = { QB: 6, RB: 3 };
+
+async function getKeyPlayerCannotPlayDiscounts(
+  admin: ReturnType<typeof createAdminClient>,
+  season: string,
+  week: number
+): Promise<Map<string, number>> {
   const [{ data: depthChartRows }, injuries] = await Promise.all([
-    admin.from("team_depth_charts").select("nfl_team, espn_player_id").eq("position", "QB").eq("depth_rank", 1),
+    admin
+      .from("team_depth_charts")
+      .select("nfl_team, position, espn_player_id")
+      .in("position", ["QB", "RB"])
+      .eq("depth_rank", 1),
     getLeagueInjuries().catch(() => []),
   ]);
-  const longTermOutPlayerIds = new Set(
+  const rows = (depthChartRows ?? []) as Array<{ nfl_team: string; position: "QB" | "RB"; espn_player_id: number }>;
+  if (rows.length === 0) return new Map();
+
+  const espnIds = rows.map((r) => r.espn_player_id);
+  const { data: playerRows } = await admin.from("players").select("sleeper_player_id, espn_player_id").in("espn_player_id", espnIds);
+  const sleeperIdByEspnId = new Map((playerRows ?? []).map((p) => [p.espn_player_id, p.sleeper_player_id]));
+
+  const sleeperIds = rows.map((r) => sleeperIdByEspnId.get(r.espn_player_id)).filter((id): id is string => !!id);
+  const { data: recRows } = sleeperIds.length
+    ? await admin
+        .from("recommendations")
+        .select("sleeper_player_id, verdict")
+        .eq("season", season)
+        .eq("week", week)
+        .eq("season_type", "REG")
+        .in("sleeper_player_id", sleeperIds)
+        .eq("verdict", "cannot-play")
+    : { data: [] };
+  const cannotPlaySleeperIds = new Set((recRows ?? []).map((r) => r.sleeper_player_id));
+
+  // Redundant, deliberately kept as a fallback: a player who hasn't yet
+  // triggered a close-call recommendation row this week (e.g. the news
+  // broke after the last generation pass) but already has an
+  // unambiguous raw status still counts.
+  const rawLongTermOutEspnIds = new Set(
     injuries.filter((i) => i.status === "Injured Reserve" || i.status === "Suspension").map((i) => i.espnPlayerId)
   );
-  const affectedTeams = new Set<string>();
-  for (const row of depthChartRows ?? []) {
-    if (longTermOutPlayerIds.has(row.espn_player_id)) affectedTeams.add(row.nfl_team);
+
+  const discountByTeam = new Map<string, number>();
+  for (const row of rows) {
+    const sleeperId = sleeperIdByEspnId.get(row.espn_player_id);
+    const outByVerdict = sleeperId ? cannotPlaySleeperIds.has(sleeperId) : false;
+    const outByRawStatus = rawLongTermOutEspnIds.has(row.espn_player_id);
+    if (!outByVerdict && !outByRawStatus) continue;
+    const existing = discountByTeam.get(row.nfl_team) ?? 0;
+    discountByTeam.set(row.nfl_team, existing + CANNOT_PLAY_DISCOUNT_POINTS[row.position]);
   }
-  return affectedTeams;
+  return discountByTeam;
 }
 
 // Real, full end-to-end pipeline for the season-long strategy view: the
@@ -110,10 +155,10 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     await refreshOdds(oddsApiKey, true).catch((err) => console.error("computeSeasonGrid: moneyline refresh failed", err));
   }
 
-  const [schedules, gameResultsByTeam, qb1OutTeams, { data: allOddsRows }] = await Promise.all([
+  const [schedules, gameResultsByTeam, cannotPlayDiscounts, { data: allOddsRows }] = await Promise.all([
     getEspnProTeamSchedules(seasonYear),
     getAllTeamGameResults(allEspnProTeamIds()),
-    getQb1LongTermOutTeams(admin),
+    getKeyPlayerCannotPlayDiscounts(admin, season, nflState.week),
     admin.from("team_week_odds").select("nfl_team, week, moneyline").eq("season", season).eq("season_type", seasonType).not("moneyline", "is", null),
   ]);
 
@@ -133,7 +178,7 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     if (!abbr) continue;
     const opponents = schedules.opponentByProTeamId.get(proTeamId);
     const weekCells: Record<number, SeasonGridCell> = {};
-    const myRating = (srsRatings.get(abbr) ?? 0) - (qb1OutTeams.has(abbr) ? QB1_SEASON_ENDING_DISCOUNT : 0);
+    const myRating = (srsRatings.get(abbr) ?? 0) - (cannotPlayDiscounts.get(abbr) ?? 0);
 
     for (const week of WEEKS) {
       const weekly = opponents?.get(week);
@@ -155,7 +200,7 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
         continue;
       }
 
-      const oppRating = (srsRatings.get(opponentAbbr) ?? 0) - (qb1OutTeams.has(opponentAbbr) ? QB1_SEASON_ENDING_DISCOUNT : 0);
+      const oppRating = (srsRatings.get(opponentAbbr) ?? 0) - (cannotPlayDiscounts.get(opponentAbbr) ?? 0);
       const winProbability = winProbabilityFromRatings(myRating, oppRating, weekly.isHome);
       weekCells[week] = { opponent: opponentAbbr, isHome: weekly.isHome, winProbability, source: "model" };
     }
