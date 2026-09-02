@@ -36,19 +36,26 @@ export async function generateSurvivorAnalysis(ctx: SurvivorGameContext): Promis
   if (!toolUse || toolUse.type !== "tool_use") {
     throw new Error("Claude didn't return a tool_use block.");
   }
-  const input = toolUse.input as { pickedTeam: string; confidence: string; reasoning: string; citedSignals?: string[] };
+  const input = toolUse.input as { pickedTeam: string; confidence: string; reasoning: string; citedSignals?: unknown };
+
+  // Real observed behavior, not theoretical: despite `strict: true` +
+  // `required`, a live batch of 16 calls had 3 come back with citedSignals
+  // genuinely absent, and a real production crash (confirmed via a user's
+  // actual browser console) traced to a DIFFERENT call where it came back
+  // as a non-array (likely a plain string) instead of string[] — a bare
+  // `?? []` only guards the missing case, not the wrong-type one, so this
+  // normalizes any shape into a real string array at the parse boundary.
+  const citedSignals = Array.isArray(input.citedSignals)
+    ? input.citedSignals.filter((s): s is string => typeof s === "string")
+    : typeof input.citedSignals === "string"
+      ? [input.citedSignals]
+      : [];
 
   return {
     pickedTeam: input.pickedTeam,
     confidence: input.confidence as SurvivorGameVerdict["confidence"],
     reasoning: input.reasoning,
-    // Real observed behavior, not theoretical: despite `strict: true` +
-    // `required`, a live batch of 16 calls had 3 come back with
-    // citedSignals genuinely absent from the tool input. Defaulting here
-    // means that JSON.stringify (via the jsonb insert in
-    // computeWeeklyAnalysis.ts) can't silently drop the key from a stored
-    // row and leave the UI with nothing to render for it.
-    citedSignals: input.citedSignals ?? [],
+    citedSignals,
     model: SURVIVOR_MODEL,
   };
 }

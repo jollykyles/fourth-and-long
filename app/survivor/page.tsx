@@ -27,6 +27,21 @@ interface SurvivorPick {
 
 type PageState = "checking" | "not_signed_in" | "not_approved" | "request_sent" | "ready";
 
+// Real production crash, confirmed via a live browser console:
+// `(game.verdict.citedSignals ?? []).map` threw because a stored row had
+// citedSignals as a non-array (Claude returned it as a plain string
+// despite the tool schema saying array, for at least one real call) — `??
+// []` only guards the missing-key case, not the wrong-type one. Reused
+// wherever citedSignals is read so every row (including ones already
+// written before lib/claude/generateSurvivorAnalysis.ts's own matching
+// fix) renders safely regardless of what shape actually ended up stored.
+function citedSignalsOf(game: GameAnalysis): string[] {
+  const raw = game.verdict.citedSignals as unknown;
+  if (Array.isArray(raw)) return raw.filter((s): s is string => typeof s === "string");
+  if (typeof raw === "string") return [raw];
+  return [];
+}
+
 const CONFIDENCE_RANK: Record<GameAnalysis["verdict"]["confidence"], number> = {
   "very high": 3,
   high: 2,
@@ -242,7 +257,7 @@ export default function SurvivorPage() {
                 </div>
                 <p className="text-sm text-chalk">{game.verdict.reasoning}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {(game.verdict.citedSignals ?? []).map((s, i) => (
+                  {citedSignalsOf(game).map((s, i) => (
                     <span key={i} className="rounded-full bg-board px-2 py-0.5 text-xs text-chalk-dim">
                       {s}
                     </span>
