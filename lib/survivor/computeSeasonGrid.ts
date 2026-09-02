@@ -89,11 +89,28 @@ function winProbabilityFromRatings(myRating: number, oppRating: number, isHome: 
 // rank filter doesn't meaningfully risk false positives.
 const CANNOT_PLAY_DISCOUNT_POINTS: Record<"QB" | "RB", number> = { QB: 6, RB: 3 };
 
+// Real bug caught live before shipping: a first version of this applied
+// the discount to ALL 18 remaining weeks unconditionally. A live check of
+// the real "Injured Reserve" population (205 real current entries) showed
+// most explicitly aren't season-ending — many say things like "will miss
+// at least the first four games" (a normal IR stint, not a career-ending
+// one), so blanket-discounting the whole rest of the season badly
+// overcorrected for the common case. This app has no reliable way to
+// extract an exact return week from free-text injury notes, so rather
+// than guess, it uses the one real, structural NFL rule that's always
+// true: a player placed on IR must stay there a minimum of 4 games. A
+// 4-week window is an honest floor — it will genuinely UNDER-count a
+// longer absence (the real motivating case, Josh Jacobs, has no fixed
+// return date at all, tied to an ongoing legal matter), but under-
+// counting is the safer direction to be wrong in than assuming a full
+// season for a player who's actually back in week 5.
+const CANNOT_PLAY_DISCOUNT_WEEKS = 4;
+
 async function getKeyPlayerCannotPlayDiscounts(
   admin: ReturnType<typeof createAdminClient>,
   season: string,
-  week: number
-): Promise<Map<string, number>> {
+  currentWeek: number
+): Promise<Map<string, Map<number, number>>> {
   const [{ data: depthChartRows }, injuries] = await Promise.all([
     admin.from("team_depth_charts").select("nfl_team, position, espn_player_id").in("position", ["QB", "RB"]),
     getLeagueInjuries().catch(() => []),
@@ -111,7 +128,7 @@ async function getKeyPlayerCannotPlayDiscounts(
         .from("recommendations")
         .select("sleeper_player_id, verdict")
         .eq("season", season)
-        .eq("week", week)
+        .eq("week", currentWeek)
         .eq("season_type", "REG")
         .in("sleeper_player_id", sleeperIds)
         .eq("verdict", "cannot-play")
@@ -129,21 +146,26 @@ async function getKeyPlayerCannotPlayDiscounts(
   // One discount per (team, position) — even if a team somehow has two
   // real cannot-play RBs at once, that's still "lost our best RB" for
   // this model's purposes, not double the penalty.
-  const discountByTeamPosition = new Map<string, number>();
+  const pointsByTeamPosition = new Map<string, number>();
   for (const row of rows) {
     const sleeperId = sleeperIdByEspnId.get(row.espn_player_id);
     const outByVerdict = sleeperId ? cannotPlaySleeperIds.has(sleeperId) : false;
     const outByRawStatus = rawLongTermOutEspnIds.has(row.espn_player_id);
     if (!outByVerdict && !outByRawStatus) continue;
-    discountByTeamPosition.set(`${row.nfl_team}|${row.position}`, CANNOT_PLAY_DISCOUNT_POINTS[row.position]);
+    pointsByTeamPosition.set(`${row.nfl_team}|${row.position}`, CANNOT_PLAY_DISCOUNT_POINTS[row.position]);
   }
 
-  const discountByTeam = new Map<string, number>();
-  for (const [key, points] of discountByTeamPosition) {
+  // team -> week -> discount, only for the bounded window described above.
+  const discountByTeamWeek = new Map<string, Map<number, number>>();
+  for (const [key, points] of pointsByTeamPosition) {
     const team = key.split("|")[0];
-    discountByTeam.set(team, (discountByTeam.get(team) ?? 0) + points);
+    const weekMap = discountByTeamWeek.get(team) ?? new Map<number, number>();
+    for (let w = currentWeek; w < currentWeek + CANNOT_PLAY_DISCOUNT_WEEKS; w++) {
+      weekMap.set(w, (weekMap.get(w) ?? 0) + points);
+    }
+    discountByTeamWeek.set(team, weekMap);
   }
-  return discountByTeam;
+  return discountByTeamWeek;
 }
 
 // Real, full end-to-end pipeline for the season-long strategy view: the
@@ -195,7 +217,6 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
     if (!abbr) continue;
     const opponents = schedules.opponentByProTeamId.get(proTeamId);
     const weekCells: Record<number, SeasonGridCell> = {};
-    const myRating = (srsRatings.get(abbr) ?? 0) - (cannotPlayDiscounts.get(abbr) ?? 0);
 
     for (const week of WEEKS) {
       const weekly = opponents?.get(week);
@@ -217,7 +238,10 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
         continue;
       }
 
-      const oppRating = (srsRatings.get(opponentAbbr) ?? 0) - (cannotPlayDiscounts.get(opponentAbbr) ?? 0);
+      // Discount is per-week now (a bounded window, not the whole
+      // season) — see getKeyPlayerCannotPlayDiscounts's own comment.
+      const myRating = (srsRatings.get(abbr) ?? 0) - (cannotPlayDiscounts.get(abbr)?.get(week) ?? 0);
+      const oppRating = (srsRatings.get(opponentAbbr) ?? 0) - (cannotPlayDiscounts.get(opponentAbbr)?.get(week) ?? 0);
       const winProbability = winProbabilityFromRatings(myRating, oppRating, weekly.isHome);
       weekCells[week] = { opponent: opponentAbbr, isHome: weekly.isHome, winProbability, source: "model" };
     }
