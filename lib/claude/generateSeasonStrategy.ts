@@ -42,8 +42,10 @@ export async function generateSeasonStrategy(params: {
   const response = await client.messages.create({
     model: SURVIVOR_MODEL,
     // A real season-long plan across many teams/weeks needs more room
-    // than a single game's verdict.
-    max_tokens: 1500,
+    // than a single game's verdict — bumped from an initial 1500 after a
+    // live run showed the reasoning alone could consume most of that,
+    // leaving lookAheadPlan empty.
+    max_tokens: 3000,
     system: [{ type: "text", text: SEASON_STRATEGY_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
     tools: [SEASON_STRATEGY_TOOL],
     tool_choice: { type: "tool", name: "record_season_strategy" },

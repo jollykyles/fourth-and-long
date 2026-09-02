@@ -194,7 +194,18 @@ whether/why you're deliberately NOT picking the single highest-probability
 team, if that's what you're doing), and sketch a short, concrete plan for
 a few weeks after this one — which teams look worth saving for where, and
 why. Be honest about uncertainty in later weeks; don't manufacture false
-precision for projections you've already been told are rough.`;
+precision for projections you've already been told are rough.
+
+Work through the tradeoff in your reasoning, but the currentWeekPick field
+you record MUST be your actual final answer — if thinking it through
+changes your mind partway through (e.g. you start leaning toward one team
+but conclude a different one is actually better once you weigh the
+season-long tradeoff), currentWeekPick has to be updated to match that
+final conclusion, not whatever you were leaning toward earlier. Never let
+the recorded pick disagree with what your own reasoning actually
+concludes. Also budget your reasoning length so lookAheadPlan still gets a
+real, substantive answer — don't spend the whole response on this week's
+pick and leave the look-ahead section thin or empty.`;
 
 export interface SeasonStrategyTeamOption {
   team: string;
