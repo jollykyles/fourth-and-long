@@ -39,10 +39,27 @@ const HOME_FIELD_POINTS = 2.0;
 // moneyline-vs-spread pairs before choosing this coefficient.
 const LOGISTIC_SCALE = 0.155;
 
-function modelWinProbability(myDifferential: number | null, oppDifferential: number | null, isHome: boolean): number | null {
-  if (myDifferential === null || oppDifferential === null) return null;
-  const marginEdge = myDifferential - oppDifferential + (isHome ? HOME_FIELD_POINTS : -HOME_FIELD_POINTS);
-  return 1 / (1 + Math.exp(-LOGISTIC_SCALE * marginEdge));
+// Real bug caught via live output before shipping: ESPN's own
+// `differential` stat field (lib/espn/teamStats.ts) is the SEASON TOTAL
+// point differential, not a per-game figure — confirmed by cross-checking
+// a real response (Seattle: avgPointsFor 10.67, avgPointsAgainst 15.0,
+// gamesPlayed 3, differential -13.0 = exactly 3 * (10.67-15.0), not the
+// per-game -4.33 the model needs). Using the raw field produced wildly
+// overconfident probabilities (0.04% / 99.9% for a real week 5 matchup) —
+// fixed by computing per-game differential directly from the two
+// already-per-game fields instead of trusting the field name.
+function modelWinProbability(myStats: TeamRecordStats | undefined, oppStats: TeamRecordStats | undefined, isHome: boolean): number | null {
+  if (!myStats || !oppStats || myStats.avgPointsFor === null || myStats.avgPointsAgainst === null) return null;
+  if (oppStats.avgPointsFor === null || oppStats.avgPointsAgainst === null) return null;
+  const myPerGame = myStats.avgPointsFor - myStats.avgPointsAgainst;
+  const oppPerGame = oppStats.avgPointsFor - oppStats.avgPointsAgainst;
+  const marginEdge = myPerGame - oppPerGame + (isHome ? HOME_FIELD_POINTS : -HOME_FIELD_POINTS);
+  const raw = 1 / (1 + Math.exp(-LOGISTIC_SCALE * marginEdge));
+  // No NFL matchup is realistically ever this lopsided given real
+  // single-game variance — a sanity clamp so early-season noise (a team
+  // with 1-2 games played) can't produce a falsely absolute-looking
+  // number even when the raw formula would technically allow it.
+  return Math.min(0.95, Math.max(0.05, raw));
 }
 
 // Real, full end-to-end pipeline for the season-long strategy view: the
@@ -112,7 +129,7 @@ export async function computeSeasonGrid(entryLabel: string, usedTeams: string[])
 
       const myStats: TeamRecordStats | undefined = statsByTeam.get(abbr);
       const oppStats: TeamRecordStats | undefined = statsByTeam.get(opponentAbbr);
-      const winProbability = modelWinProbability(myStats?.differential ?? null, oppStats?.differential ?? null, weekly.isHome);
+      const winProbability = modelWinProbability(myStats, oppStats, weekly.isHome);
       weekCells[week] = { opponent: opponentAbbr, isHome: weekly.isHome, winProbability, source: "model" };
     }
     grid[abbr] = weekCells;
