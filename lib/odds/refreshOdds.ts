@@ -29,12 +29,12 @@ export interface RefreshOddsResult {
 // its current-week one, since both got stamped with the same
 // nflState.week). Deduped below by keeping each team's single soonest
 // (by commence_time) game — that's always the actual current-week matchup.
-export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
+export async function refreshOdds(apiKey: string, includeMoneyline = false): Promise<RefreshOddsResult> {
   const admin = createAdminClient();
   const nflState = await getNflState();
   const seasonType = SLEEPER_TO_SCHEMA_SEASON_TYPE[nflState.season_type];
 
-  const games = await fetchNflOdds(apiKey);
+  const games = await fetchNflOdds(apiKey, includeMoneyline);
   const unmatchedTeamNames: string[] = [];
 
   interface TeamEntry {
@@ -42,6 +42,7 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
     is_home: boolean;
     spread: number | null;
     total: number | null;
+    moneyline: number | null;
     commenceTime: string;
   }
   const byTeam = new Map<string, TeamEntry>();
@@ -65,6 +66,7 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
       is_home: true,
       spread: game.homeSpread,
       total: game.total,
+      moneyline: game.homeMoneyline,
       commenceTime: game.commenceTime,
     });
     considerEntry(awayAbbr, {
@@ -72,10 +74,17 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
       is_home: false,
       spread: game.awaySpread,
       total: game.total,
+      moneyline: game.awayMoneyline,
       commenceTime: game.commenceTime,
     });
   }
 
+  // includeMoneyline is only ever true for the survivor feature's own
+  // on-demand refresh, running well after the fantasy pipeline's own
+  // spreads/totals-only upsert for the same week — upsert (not insert)
+  // means this naturally layers moneyline onto rows that already exist,
+  // and moneyline stays null on rows only ever written by the plain
+  // fantasy path, never overwriting a real spread/total with a blank one.
   const rows = Array.from(byTeam.entries()).map(([nfl_team, entry]) => ({
     season: nflState.season,
     season_type: seasonType,
@@ -85,6 +94,7 @@ export async function refreshOdds(apiKey: string): Promise<RefreshOddsResult> {
     is_home: entry.is_home,
     spread: entry.spread,
     total: entry.total,
+    ...(includeMoneyline ? { moneyline: entry.moneyline } : {}),
   }));
 
   if (rows.length > 0) {

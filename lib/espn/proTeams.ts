@@ -53,3 +53,26 @@ export function allEspnProTeamIds(): number[] {
     .map(Number)
     .filter((id) => id !== 0);
 }
+
+const SLEEPER_ABBR_TO_ESPN_PRO_TEAM_ID: Record<string, number> = Object.fromEntries(
+  Object.entries(ESPN_PRO_TEAM_ID_TO_ABBR)
+    .filter(([, abbr]) => abbr !== "FA")
+    .map(([id, abbr]) => [ESPN_TO_SLEEPER_ABBR[abbr] ?? abbr, Number(id)])
+);
+
+// Reverse of espnProTeamIdToSleeperAbbr — needed by lib/espn/teamStats.ts,
+// whose teams/{id} endpoint (confirmed live: the SAME numeric id as
+// proTeamId) wants a numeric id, not an abbreviation.
+export function sleeperAbbrToEspnProTeamId(sleeperAbbr: string): number | null {
+  return SLEEPER_ABBR_TO_ESPN_PRO_TEAM_ID[sleeperAbbr] ?? null;
+}
+
+const SLEEPER_TO_ESPN_ABBR: Record<string, string> = { WAS: "WSH" };
+
+// Reverse of espnProTeamIdToSleeperAbbr's WSH/WAS override — needed by
+// lib/espn/teamNews.ts, whose ?team= param wants ESPN's own abbreviation
+// (confirmed live: "wsh", not "was"), not Sleeper's convention every other
+// team-keyed table in this codebase already uses.
+export function sleeperAbbrToEspnAbbr(sleeperAbbr: string): string {
+  return SLEEPER_TO_ESPN_ABBR[sleeperAbbr] ?? sleeperAbbr;
+}
