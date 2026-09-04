@@ -67,17 +67,26 @@ export interface DepthChartPlayer {
   depthRank: number;
 }
 
-// A free agent's real, current league-wide ownership% — used only as a
-// fallback for a class of add this logic previously never considered at
-// all: an in-season emergent role player who was never on the preseason
-// draft board is invisible to the rank-based comparison below no matter
-// how clearly the rest of the league has started grabbing them. Kept
-// deliberately conservative so this can't outbid a real, drafted bench
-// player on a speculative signal: only considered when NO free agent at
-// this position has a draft-board rank, and the drop candidate is itself
-// unranked too (nothing lost swapping the weakest, already-unranked bench
-// spot for a real trending pickup).
-const MIN_TRENDING_OWNERSHIP_PCT = 15;
+// A free agent's real, current league-wide ownership% — still carried on
+// FreeAgentCandidate and shown as informational context elsewhere (the
+// dashboard/extension's free-agent browser), but NO LONGER used to
+// auto-execute a waiver claim. It used to have a "trending-pickup
+// fallback" here: propose the highest-owned unranked free agent whenever
+// the worst-ranked bench player at a position was itself unranked. Real,
+// live evidence removed it, 2026-09-03: the drop candidates it actually
+// picked in production were Jared Goff and Luther Burden III — both real,
+// legitimate rostered players, `rank === null` for both only because the
+// draft board caps at the top 12-24 per position (confirmed live: exactly
+// 12 QB rows total), not because they're obscure. "Unranked" turned out
+// to mean "outside an arbitrary preseason cutoff," not "worthless," so
+// gating an autonomous drop/add on it was never actually safe — a raw
+// ownership trend also carries no judgment about whether the ADD is
+// genuinely better than the specific player being cut, which is exactly
+// how it proposed dropping Goff for Daniel Jones and Burden for Rashid
+// Shaheed despite the user's own read being the opposite. Removed rather
+// than re-tuned: there's no cheap fix that preserves "catch a genuine
+// emergent player" while excluding every legitimately-ranked-but-outside-
+// the-cap player like Goff.
 
 // A "handcuff" — the real backup directly behind a roster starter, per
 // that team's own depth chart — only overrides the normal rank-based pick
@@ -178,28 +187,12 @@ export function computeWaiverDecisions(
 
     // Handcuff override — takes priority over the rank-based pick above
     // when it fires (see HANDCUFF_TRIGGER_STATUSES's comment for the real
-    // strategy reasoning). Checked before the trending fallback below:
-    // a real, depth-chart-confirmed handcuff to an actually-hurt starter
-    // is a higher-confidence signal than a merely-trending ownership%.
+    // strategy reasoning).
     const handcuff = findHandcuffMatch(position, starters, freeAgentsByPosition.get(position) ?? [], depthChartsByTeamPosition);
     if (handcuff) {
       const handcuffRank = handcuff.fa.sleeperPlayerId ? (ranks.bySleeperId.get(handcuff.fa.sleeperPlayerId) ?? null) : null;
       bestFreeAgent = { fa: handcuff.fa, rank: handcuffRank };
       reason = `${handcuff.starterName} is ${handcuff.starterInjuryStatus.toLowerCase().replace("_", " ")} — this free agent is their direct backup on the real depth chart, a higher-confidence pickup than the generic best-ranked option at ${position}.`;
-    }
-
-    // Trending-pickup fallback: only reached when there's no handcuff
-    // override and no ranked free agent at all, AND the drop candidate is
-    // itself unranked — see MIN_TRENDING_OWNERSHIP_PCT's comment for why
-    // this stays this narrow.
-    if (!bestFreeAgent && dropCandidate.rank === null) {
-      const trending = (freeAgentsByPosition.get(position) ?? [])
-        .filter((fa) => fa.percentOwned >= MIN_TRENDING_OWNERSHIP_PCT)
-        .sort((a, b) => b.percentOwned - a.percentOwned)[0];
-      if (trending) {
-        bestFreeAgent = { fa: trending, rank: null };
-        reason = `Free agent has no preseason rank but is owned in ${Math.round(trending.percentOwned)}% of leagues — a real league-wide trend — and the worst-ranked ${position} on the bench isn't ranked at all either.`;
-      }
     }
 
     if (!bestFreeAgent) continue;

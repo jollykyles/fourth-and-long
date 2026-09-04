@@ -189,19 +189,18 @@ describe("computeWaiverDecisions", () => {
     expect(decisions.map((d) => d.position).sort()).toEqual(["RB", "WR"]);
   });
 
-  it("claims an unranked, highly-owned free agent when the drop candidate is itself unranked", () => {
+  // The old "trending-pickup fallback" (propose the highest-owned
+  // unranked free agent when the drop candidate was itself unranked) was
+  // removed 2026-09-03 after real, live production evidence: it proposed
+  // dropping Jared Goff and Luther Burden III, both real, legitimate
+  // rostered players whose `rank === null` only reflected the draft
+  // board's top-12/24-per-position cap, not genuine obscurity. These
+  // tests now lock in that ownership% never drives an add/drop on its
+  // own, in either direction, regardless of how the drop candidate ranks.
+  it("never proposes a claim based on ownership% alone when no free agent is ranked", () => {
     const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
-    const trendingFa = freeAgent({ sleeperPlayerId: "fa1", name: "TrendingFA", percentOwned: 42 });
-    const decisions = computeWaiverDecisions([unrankedBench], new Map([["RB", [trendingFa]]]), [], []);
-    expect(decisions).toHaveLength(1);
-    expect(decisions[0]).toMatchObject({ addName: "TrendingFA", addRank: null, dropRank: null });
-    expect(decisions[0].reason).toContain("42%");
-  });
-
-  it("ignores an unranked free agent below the trending-ownership threshold", () => {
-    const unrankedBench = benchPlayer({ sleeperPlayerId: "b1" });
-    const fa = freeAgent({ sleeperPlayerId: "fa1", percentOwned: 10 });
-    const decisions = computeWaiverDecisions([unrankedBench], new Map([["RB", [fa]]]), [], []);
+    const highlyOwnedFa = freeAgent({ sleeperPlayerId: "fa1", name: "TrendingFA", percentOwned: 90 });
+    const decisions = computeWaiverDecisions([unrankedBench], new Map([["RB", [highlyOwnedFa]]]), [], []);
     expect(decisions).toEqual([]);
   });
 
