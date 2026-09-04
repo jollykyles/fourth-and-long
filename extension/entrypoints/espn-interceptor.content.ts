@@ -83,8 +83,8 @@ function harvestSeasonId(data: unknown) {
 // reads, since dropping one (e.g. mTeam, which owners[] — memberId — comes
 // from) is unverified territory. Costs a slightly larger response, not
 // correctness.
-function buildRosterPollUrl(leagueId: string, teamId: string, season: string, platformVersion: string): string {
-  const views = ["mDraftDetail", "mLiveScoring", "mMatchupScore", "mPendingTransactions", "mPositionalRatings", "mRoster", "mSettings", "mTeam", "modular", "mNav"];
+function buildRosterPollUrl(leagueId: string, teamId: string, season: string, platformVersion: string, extraViews: string[] = []): string {
+  const views = ["mDraftDetail", "mLiveScoring", "mMatchupScore", "mPendingTransactions", "mPositionalRatings", "mRoster", "mSettings", "mTeam", "modular", "mNav", ...extraViews];
   const viewParams = views.map((v) => `view=${v}`).join("&");
   return `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}?rosterForTeamId=${teamId}&${viewParams}&platformVersion=${platformVersion}`;
 }
@@ -279,7 +279,7 @@ export default defineContentScript({
     // useEspnRoster (isolated world) can't tell the difference between an
     // espn-roster message that came from a real page fetch and one that
     // came from this poll, so nothing else needed to change to support it.
-    function pollRoster() {
+    function pollRoster(extraViews: string[] = []) {
       const params = new URL(location.href).searchParams;
       const leagueId = params.get("leagueId");
       const teamId = params.get("teamId");
@@ -290,7 +290,7 @@ export default defineContentScript({
       // 20s and an organic fetch is what populates the sidebar in the
       // first place.
       const season = lastSeasonId ?? String(new Date().getFullYear());
-      const url = buildRosterPollUrl(leagueId, teamId, season, lastPlatformVersion);
+      const url = buildRosterPollUrl(leagueId, teamId, season, lastPlatformVersion, extraViews);
       originalFetch(url, { credentials: "include" })
         .then((response) => response.json())
         .then((data) => handlePayload(url, data))
@@ -325,9 +325,29 @@ export default defineContentScript({
     // room never polls faster than the ambient 20s tick above) because
     // recommending an already-drafted player is a worse failure than a
     // few extra requests a second.
+    //
+    // Second real bug, confirmed via a live user report (a whole real
+    // draft where "top picks" NEVER removed anyone, from pick #1 onward):
+    // this poll only ever requested view=mDraftDetail, which carries the
+    // pick schedule (who picked what) but NOT the player pool needed to
+    // turn a picked playerId into a name — espn-draft.content.tsx's
+    // draftedNames filter (lib/entrypoints/espn-draft.content.tsx) can
+    // only exclude a drafted player from the board once it knows that
+    // player's name, which it looks up from a pool populated ONLY by a
+    // separate, one-time organic view=draftInit response. If that single
+    // message is missed — a real, plausible race: the pool-populating
+    // listener lives in a separate content script that has to mount and
+    // attach its own message listener before that one-time response
+    // lands — the pool stays empty for the rest of the draft and NOTHING
+    // ever gets filtered, matching the reported symptom exactly. Adding
+    // draftInit to this same already-confirmed, already-polling request
+    // (not a new URL shape — one more `view=` param on the exact request
+    // already proven to work) means the pool self-heals every 4s even if
+    // the original one-time message was lost, instead of depending on it
+    // succeeding exactly once with no retry.
     const DRAFT_POLL_INTERVAL_MS = 4000;
     setInterval(() => {
-      if (location.pathname.includes("/football/draft")) pollRoster();
+      if (location.pathname.includes("/football/draft")) pollRoster(["draftInit"]);
     }, DRAFT_POLL_INTERVAL_MS);
   },
 });
