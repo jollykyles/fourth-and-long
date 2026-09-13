@@ -11,6 +11,7 @@ import { buildNameTeamIndex, lookupByNameTeam } from "@/lib/players/nameMatch";
 import { fetchPlayersByTeams } from "@/lib/players/fetchPlayersByTeams";
 import { computeLineupDecisions, type DecisionRosterPlayer, type LineupDecision, type LineupHold } from "@/lib/autopilot/lineupDecisions";
 import { computeWaiverDecisions, type FreeAgentCandidate, type WaiverDecision, type DepthChartPlayer } from "@/lib/autopilot/waiverDecisions";
+import { fetchAllPages } from "@/lib/supabase/fetchAllPages";
 
 // Same-position-only, mirrors SINGLE_POSITION_LINEUP_SLOTS in lib/espn/
 // client.ts and FREE_AGENT_POSITIONS in the dashboard — FLEX (23)
@@ -175,26 +176,45 @@ export async function computeTeamDecisions(params: {
     onBye: onByeByEspnPlayerId.get(p.espnPlayerId) ?? p.onBye,
   }));
 
-  const [{ data: recommendationRows }, { data: draftBoardRows }] = await Promise.all([
+  const [recommendationRows, draftBoardRows] = await Promise.all([
     // Ordered ascending so the Map built below (last-write-wins on
     // duplicate keys) naturally resolves to the MOST RECENT recommendation
     // per player — previously unspecified/accidental, since multiple rows
     // can exist per player/week as signal_hash (and now news_fingerprint)
     // change over a season. Not a theoretical bug: news makes signal_hash
     // change much more often than it used to.
-    admin
-      .from("recommendations")
-      .select("sleeper_player_id, verdict")
-      .eq("season", seasonStr)
-      .eq("week", detailed.scoringPeriodId)
-      .order("generated_at", { ascending: true }),
-    admin.from("draft_board_entries").select("sleeper_player_id, position, rank").eq("season", seasonStr),
+    //
+    // Paginated via fetchAllPages, not a plain .select() — confirmed live,
+    // 2026-09-13: a single week's recommendations table can hold ~3000
+    // rows (multiple regenerations per player as signals/news change),
+    // well past PostgREST's silent 1000-row default cap. An unpaginated
+    // ascending-ordered read truncates to the OLDEST 1000, which silently
+    // resurrects a stale, superseded verdict for any player whose true
+    // latest row falls in the dropped remainder — confirmed via a real
+    // case where a "start" from three days ago lost to a "sit" from five
+    // days ago purely because of where each landed in a truncated read.
+    fetchAllPages<{ sleeper_player_id: string; verdict: string | null }>((offset) =>
+      admin
+        .from("recommendations")
+        .select("sleeper_player_id, verdict")
+        .eq("season", seasonStr)
+        .eq("week", detailed.scoringPeriodId)
+        .order("generated_at", { ascending: true })
+        .range(offset, offset + 999)
+    ),
+    fetchAllPages<{ sleeper_player_id: string; position: string; rank: number }>((offset) =>
+      admin
+        .from("draft_board_entries")
+        .select("sleeper_player_id, position, rank")
+        .eq("season", seasonStr)
+        .range(offset, offset + 999)
+    ),
   ]);
-  const recommendations = (recommendationRows ?? []).map((r) => ({
+  const recommendations = recommendationRows.map((r) => ({
     sleeperPlayerId: r.sleeper_player_id,
     verdict: r.verdict as "start" | "sit" | "flex-toss-up" | "cannot-play" | null,
   }));
-  const draftBoard = (draftBoardRows ?? []).map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
+  const draftBoard = draftBoardRows.map((r) => ({ sleeperPlayerId: r.sleeper_player_id, position: r.position, rank: r.rank }));
 
   // A standing, user-set "never touch this player" list — see
   // supabase/migrations/0027_autopilot_protected_players.sql.
