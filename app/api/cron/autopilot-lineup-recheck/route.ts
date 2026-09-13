@@ -4,6 +4,7 @@ import { alertAdmin } from "@/lib/notifications/alertAdmin";
 import { decideAutopilotForLeague } from "@/lib/autopilot/decideAutopilotForLeague";
 import { executeAutopilotForLeague } from "@/lib/autopilot/executeAutopilotForLeague";
 import { refreshDecisionInputs } from "@/lib/autopilot/refreshDecisionInputs";
+import { withRetry } from "@/lib/supabase/withRetry";
 
 export const maxDuration = 60;
 
@@ -58,12 +59,20 @@ export async function GET(req: Request) {
 
   try {
     const admin = createAdminClient();
-    const { data: leagues, error } = await admin
-      .from("leagues")
-      .select("*")
-      .eq("autopilot_enabled", true)
-      .eq("platform", "espn");
-    if (error) throw new Error(`Couldn't load autopilot leagues: ${error.message}`);
+    // Wrapped in withRetry, 2026-09-13: a real production alert ("Gateway
+    // Timeout") showed this single-shot select can hit a transient
+    // upstream Supabase blip and fail the whole run — same failure class
+    // withRetry already exists for (see its own comment), just surfacing
+    // here as a resolved {error} instead of a thrown exception, so it's
+    // rethrown to fit that helper's shape. Especially worth guarding here
+    // since this is the hourly urgent-swap safety net with no review
+    // window — a single missed run here is exactly the gap it exists to
+    // close.
+    const { data: leagues } = await withRetry(async () => {
+      const result = await admin.from("leagues").select("*").eq("autopilot_enabled", true).eq("platform", "espn");
+      if (result.error) throw new Error(`Couldn't load autopilot leagues: ${result.error.message}`);
+      return result;
+    });
 
     await refreshDecisionInputs("autopilot-lineup-recheck");
 
