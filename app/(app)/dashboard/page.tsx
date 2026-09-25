@@ -646,6 +646,15 @@ function DashboardContent() {
   const activeLeague = leagues?.find((l) => l.id === activeLeagueId) ?? null;
   const entitled = useEntitled();
 
+  // Every-other-visit nudge toward actually buying Auto-Pilot — only for a
+  // genuinely not-yet-subscribed visitor with an ESPN league connected
+  // (something real to sell against); entitled === false specifically
+  // (not null) so this never fires while the entitlement check is still
+  // loading.
+  const upsellModalCandidate = !!activeLeague && activeLeague.platform === "espn" && !activeLeague.autopilot_enabled && entitled === false;
+  const upsellModalDue = useUpsellModalDue(upsellModalCandidate);
+  const [upsellModalDismissed, setUpsellModalDismissed] = useState(false);
+
   const currentYear = new Date().getFullYear();
   const isPastSeason = activeLeague ? Number(activeLeague.season) !== currentYear : false;
   // Swap/fill only makes sense for a live ESPN season — a closed past
@@ -937,6 +946,9 @@ function DashboardContent() {
 
   return (
     <div className="flex min-h-[calc(100vh-1px)] flex-col">
+      {activeLeague && upsellModalCandidate && upsellModalDue && !upsellModalDismissed && (
+        <AutopilotUpsellModal leagueName={activeLeague.league_name} onDismiss={() => setUpsellModalDismissed(true)} />
+      )}
       {/* Not sticky — only the app-wide header in app/(app)/layout.tsx stays
           pinned. Stacking two sticky bars needs a guessed pixel offset for
           the second one's top, which breaks the moment either bar's height
@@ -979,6 +991,20 @@ function DashboardContent() {
           )}
           {activeLeague?.autopilot_enabled && (
             <AutopilotActivitySection entries={autopilotActivity} error={autopilotActivityError} />
+          )}
+          {/* Real gap found 2026-09-25: when a league's autopilot_enabled
+              is false (never turned on, or a non-entitled account), the two
+              sections above simply don't render — leaving NOTHING here at
+              all, no matter why Auto-Pilot is off. That meant a
+              not-yet-subscribed user had no discoverable path to actually
+              buy Auto-Pilot from the dashboard (the only real entry point,
+              /extension/upgrade, was otherwise reachable only via a
+              locked-action button that itself requires autopilot_enabled
+              to already be true, or the extension's own connect flow).
+              Shown for ESPN leagues only — Auto-Pilot doesn't do anything
+              for Sleeper yet (see /extension/upgrade's own note). */}
+          {activeLeague && !activeLeague.autopilot_enabled && activeLeague.platform === "espn" && (
+            <AutopilotUpsellCard entitled={!!entitled} leagueName={activeLeague.league_name} />
           )}
           {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
         </aside>
@@ -1437,6 +1463,123 @@ function PendingDecisionsSection({
         ))}
       </div>
     </section>
+  );
+}
+
+// Fake, static rows styled exactly like AutopilotActivitySection's real
+// entries (same labels as AUTOPILOT_ACTION_LABELS) — the point is to show
+// the SHAPE of what Auto-Pilot would be doing, not real content, so this
+// never claims a specific real decision that isn't actually being made.
+// Blurred + non-interactive rather than omitted, so a not-yet-subscribed
+// visitor sees what they're missing instead of an empty box.
+const AUTOPILOT_UPSELL_PREVIEW_ROWS: Array<{ label: string; detail: string }> = [
+  { label: "⇄ Lineup swap", detail: "Bench's replacement projected higher this week." },
+  { label: "＋ Waiver claim submitted", detail: "Better-ranked free agent than your worst bench player." },
+  { label: "✓ Checked lineup", detail: "No changes needed." },
+];
+
+// The one persistent, always-visible path to actually buying Auto-Pilot —
+// see this card's own call site for the real gap this closes: previously
+// NOTHING rendered here at all once a league's autopilot_enabled was
+// false, for any reason (not yet subscribed, or a paying user just hasn't
+// turned it on for this specific team), leaving no discoverable way in.
+function AutopilotUpsellCard({ entitled, leagueName }: { entitled: boolean; leagueName: string }) {
+  const router = useRouter();
+  return (
+    <section className="relative flex flex-col gap-3 overflow-hidden rounded-card-lg border border-accent/40 bg-accent-dim px-4 py-3.5 shadow-[0_0_0_1px_rgba(0,0,0,0.02)]">
+      <div className="flex items-center gap-2">
+        <span className="relative flex h-2.5 w-2.5 shrink-0">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
+        </span>
+        <h2 className="font-display text-xs font-extrabold tracking-widest text-accent">AUTO-PILOT COULD BE DOING THIS</h2>
+      </div>
+
+      <ul aria-hidden className="pointer-events-none flex select-none flex-col gap-2 blur-[3px]">
+        {AUTOPILOT_UPSELL_PREVIEW_ROWS.map((row) => (
+          <li key={row.label} className="text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-chalk">{row.label}</span>
+              <span className="shrink-0 text-xs text-chalk-dim">Today</span>
+            </div>
+            <p className="mt-0.5 text-xs text-chalk-dim">{row.detail}</p>
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex flex-col gap-2 border-t border-accent/20 pt-3">
+        <p className="text-xs text-chalk-dim">
+          {entitled
+            ? `Auto-Pilot isn't on for ${leagueName} yet — enable it from the 4th & Long panel on your ESPN roster page.`
+            : `Turn on lineup + waiver automation for ${leagueName} — every move logged with the real reasoning behind it.`}
+        </p>
+        {!entitled && (
+          <button
+            onClick={() => router.push(`/extension/upgrade?leagueName=${encodeURIComponent(leagueName)}`)}
+            className="flex w-fit items-center justify-center gap-2 rounded-card bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          >
+            🔒 Upgrade to Auto-Pilot
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// "Every other visit" — a plain localStorage counter, not a precise
+// analytics concept. Wrapped in try/catch since localStorage can throw
+// (private browsing, blocked site data) — the failure mode there is just
+// "never show the modal," never a broken dashboard.
+function useUpsellModalDue(shouldConsider: boolean): boolean {
+  const [due, setDue] = useState(false);
+  useEffect(() => {
+    if (!shouldConsider) return;
+    try {
+      const key = "fal_dashboard_visit_count";
+      const count = (Number(window.localStorage.getItem(key)) || 0) + 1;
+      window.localStorage.setItem(key, String(count));
+      if (count % 2 === 0) setDue(true);
+    } catch {
+      // Never shown this visit — acceptable, see comment above.
+    }
+  }, [shouldConsider]);
+  return due;
+}
+
+function AutopilotUpsellModal({ leagueName, onDismiss }: { leagueName: string; onDismiss: () => void }) {
+  const router = useRouter();
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-board-deep/70 px-6" onClick={onDismiss}>
+      <div
+        className="relative w-full max-w-md rounded-card-lg border border-accent/40 bg-board-raised p-6 shadow-[var(--shadow-raised)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button onClick={onDismiss} className="absolute right-4 top-4 text-sm text-chalk-dim hover:text-chalk" aria-label="Dismiss">
+          ✕
+        </button>
+        <h2 className="font-display text-lg font-extrabold tracking-wide text-chalk">AUTO-PILOT COULD BE DOING THIS</h2>
+        <p className="mt-1 text-sm text-chalk-dim">for {leagueName}</p>
+
+        <ul aria-hidden className="pointer-events-none mt-4 flex select-none flex-col gap-2 blur-[3px]">
+          {AUTOPILOT_UPSELL_PREVIEW_ROWS.map((row) => (
+            <li key={row.label} className="text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-chalk">{row.label}</span>
+                <span className="shrink-0 text-xs text-chalk-dim">Today</span>
+              </div>
+              <p className="mt-0.5 text-xs text-chalk-dim">{row.detail}</p>
+            </li>
+          ))}
+        </ul>
+
+        <button
+          onClick={() => router.push(`/extension/upgrade?leagueName=${encodeURIComponent(leagueName)}`)}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98]"
+        >
+          🔒 Upgrade to Auto-Pilot
+        </button>
+      </div>
+    </div>
   );
 }
 
