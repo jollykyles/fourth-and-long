@@ -1,7 +1,25 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStripeClient } from "@/lib/stripe/client";
+import { sendEmail } from "@/lib/notifications/resend";
 import type Stripe from "stripe";
+
+// Best-effort only — a notification failing must never turn a real,
+// already-successful purchase into a 500 back to Stripe (which would
+// trigger a pointless retry of an insert that already happened). Reuses
+// the same ADMIN_ALERT_EMAIL/Resend setup as lib/notifications/
+// alertAdmin.ts, just for a real "something good happened" event instead
+// of a failure — asked for directly, 2026-09-25, after a real signup
+// landed with zero visibility into it having happened at all.
+async function notifyAdminOfNewSubscriber(email: string, plan: "monthly" | "season"): Promise<void> {
+  const adminEmail = process.env.ADMIN_ALERT_EMAIL;
+  if (!adminEmail) return;
+  await sendEmail({
+    to: adminEmail,
+    subject: `[4th & Long] New Auto-Pilot subscriber (${plan})`,
+    text: `${email} just subscribed — ${plan === "monthly" ? "$5/mo" : "$20 season pass"}.`,
+  }).catch((err) => console.error("notifyAdminOfNewSubscriber failed", err));
+}
 
 // The three events the real webhook endpoint (created directly in the
 // Stripe Dashboard, confirmed via a direct API read of the endpoint
@@ -67,6 +85,9 @@ export async function POST(req: Request) {
         status: "active",
         current_period_end: currentPeriodEnd,
       });
+
+      const { data: buyerProfile } = await admin.from("profiles").select("email").eq("id", userId).maybeSingle();
+      if (buyerProfile?.email) await notifyAdminOfNewSubscriber(buyerProfile.email, plan);
       break;
     }
 

@@ -1,0 +1,23 @@
+name: Notify new signups
+
+# Calls app/api/cron/notify-new-signups — see that route and
+# supabase/migrations/0033_signup_notification.sql for why this is a
+# poll-and-mark cron rather than a DB webhook. Every 15 minutes, every
+# day (not gated to NFL game days like the signal-refresh crons) — a
+# signup can happen any day, and GitHub's own scheduler discourages
+# anything tighter than ~5 minutes for reliability, so 15 is the real
+# floor for "close to real-time" here.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {} # manual "Run workflow" button, for testing
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call notify-new-signups
+        run: |
+          curl --fail --show-error --max-time 30 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/notify-new-signups"
