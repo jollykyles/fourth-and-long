@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BrandMark } from "@/components/AuthShell";
-import { IconCheck, IconFootball, IconSpinner } from "@/components/icons";
+import { IconCheck, IconCheckCircle, IconFootball, IconSpinner } from "@/components/icons";
 
 // Opened by the sidebar (extension/components/sidebar/SyncedRosterPlan.tsx)
 // when a signed-in-but-unsubscribed user clicks a suggestion's Swap/Add
@@ -71,6 +71,33 @@ function UpgradeInner() {
       setError(err instanceof Error ? err.message : "Couldn't start checkout.");
       setLoadingPlan(null);
     }
+  }
+
+  // Real gap found 2026-09-25, from a real live purchase: this page had no
+  // success handling at all — checkoutResult === "success" fell straight
+  // through to the exact same plan-picker below, fully clickable, with
+  // zero confirmation the payment went through. Best case that's just
+  // confusing; worst case someone re-clicks "Get Monthly" thinking the
+  // first attempt didn't register and pays twice.
+  if (checkoutResult === "success") {
+    return (
+      <main className="relative mx-auto flex min-h-[calc(100vh-1px)] max-w-lg flex-col items-center justify-center overflow-hidden px-6 py-16 text-center">
+        <div className="animate-fade-up relative w-full">
+          <IconCheckCircle size={40} className="mx-auto text-accent-good" />
+          <h1 className="mt-3 font-display text-2xl font-extrabold tracking-wide text-chalk">You&apos;re subscribed</h1>
+          <p className="mt-2 text-sm text-chalk-dim">
+            Auto-Pilot is paid for{leagueName ? <> — head back to <span className="font-semibold text-chalk">{leagueName}</span></> : ""} on your
+            dashboard to turn it on for a team.
+          </p>
+          <a
+            href="/dashboard"
+            className="mt-6 flex items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          >
+            Go to dashboard
+          </a>
+        </div>
+      </main>
+    );
   }
 
   return (
