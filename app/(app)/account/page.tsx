@@ -126,31 +126,55 @@ function BillingSection() {
           below to pick back up right where it left off.
         </p>
       )}
-      <p className="text-sm text-chalk-dim">
-        Manage your plan, payment method, or cancel — handled entirely by Stripe&apos;s own billing portal.
-      </p>
-      {error && (
-        <p className="text-sm text-accent-x">
-          {error}
-          {error.includes("No billing history") && (
-            <>
-              {" "}
-              <a href="/extension/upgrade" className="underline">
-                See plans
-              </a>
-              .
-            </>
+      {/* Real gap found 2026-09-25: a visitor with no subscription at all
+          (subStatus "none") used to see the exact same "Manage billing"
+          button as an active subscriber — clicking it hit Stripe's portal,
+          which fails for someone with no billing history at all, and ONLY
+          THEN surfaced a "See plans" link buried inside that error text.
+          That was, in practice, the ONLY discoverable path to actually
+          buying Auto-Pilot from this whole page. Now shown directly,
+          upfront, no error detour required. */}
+      {subStatus === "none" ? (
+        <>
+          <p className="text-sm text-chalk-dim">
+            You don&apos;t have an active Auto-Pilot subscription yet — $5/mo or a $20 season pass.
+          </p>
+          <a
+            href="/extension/upgrade"
+            className="flex w-fit items-center gap-2 rounded-full bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-colors"
+          >
+            🔒 Upgrade to Auto-Pilot
+          </a>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-chalk-dim">
+            Manage your plan, payment method, or cancel — handled entirely by Stripe&apos;s own billing portal.
+          </p>
+          {error && (
+            <p className="text-sm text-accent-x">
+              {error}
+              {error.includes("No billing history") && (
+                <>
+                  {" "}
+                  <a href="/extension/upgrade" className="underline">
+                    See plans
+                  </a>
+                  .
+                </>
+              )}
+            </p>
           )}
-        </p>
+          <button
+            onClick={openPortal}
+            disabled={status === "loading"}
+            className="flex w-fit items-center gap-2 rounded-full bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-colors disabled:opacity-50"
+          >
+            {status === "loading" && <IconSpinner size={14} />}
+            {status === "loading" ? "Opening…" : "Manage billing"}
+          </button>
+        </>
       )}
-      <button
-        onClick={openPortal}
-        disabled={status === "loading"}
-        className="flex w-fit items-center gap-2 rounded-full bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-colors disabled:opacity-50"
-      >
-        {status === "loading" && <IconSpinner size={14} />}
-        {status === "loading" ? "Opening…" : "Manage billing"}
-      </button>
     </section>
   );
 }

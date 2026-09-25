@@ -149,9 +149,19 @@ function AutopilotConnectInner() {
         <IconCheckCircle size={36} className="text-accent-good" />
         <h1 className="mt-3 font-display text-xl font-extrabold tracking-wide text-chalk">Connected</h1>
         <p className="mt-2 text-sm text-chalk-dim">
-          You can close this tab. Auto-Pilot is on for this team — automatic moves start running once you have an
-          active subscription.
+          Auto-Pilot is on for this team — automatic moves start running once you have an active subscription.
         </p>
+        {/* Real gap found 2026-09-25: this used to just say "you can close
+            this tab" with no link anywhere — a dead end at exactly the
+            moment intent is highest (someone who just read the disclosure
+            and deliberately opted in). */}
+        <a
+          href={`/extension/upgrade${leagueName ? `?leagueName=${encodeURIComponent(leagueName)}` : ""}`}
+          className="mt-5 flex items-center justify-center gap-2 rounded-card bg-accent px-4 py-2.5 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98]"
+        >
+          🔒 Subscribe now
+        </a>
+        <p className="mt-2 text-xs text-chalk-dim">Or close this tab and subscribe later from your account page.</p>
       </Centered>
     );
   }
