@@ -130,7 +130,15 @@ interface EspnTeam {
   pendingTransactions?: Array<{
     id: string;
     status: string;
-    processDate: number;
+    // Confirmed live, 2026-09-24: not always present — a pending
+    // transaction ESPN hasn't scheduled a process time for yet (seen on a
+    // rotating-priority league) sends this as null/missing rather than a
+    // real epoch-ms number. new Date(null-or-undefined).toISOString()
+    // throws a RangeError ("Invalid time value"), which was silently
+    // killing the whole autopilot decide/sweep pass whenever a team had
+    // one of these — see EspnPendingTransaction.processDate below for the
+    // parsed-side fix.
+    processDate: number | null;
     items: Array<{ playerId: number; type: string }>;
     // Confirmed against a real captured pending FAAB claim (bidAmount: 5) —
     // absent/0 on a rotating-priority league's own pending claims, never
@@ -409,7 +417,7 @@ export interface EspnRosterEntryDetailed extends EspnRosterPlayer {
 export interface EspnPendingTransaction {
   id: string;
   status: string;
-  processDate: string; // ISO — converted from ESPN's epoch-ms at parse time
+  processDate: string | null; // ISO — converted from ESPN's epoch-ms at parse time; null when ESPN hasn't scheduled one yet
   items: Array<{ espnPlayerId: number; type: string }>;
   // Only meaningful in a FAAB league — null (not 0) when ESPN doesn't send
   // the field at all, matching this project's usual "don't invent a
@@ -656,7 +664,7 @@ export async function getEspnTeamRosterDetailed(
     pendingTransactions: (team.pendingTransactions ?? []).map((t) => ({
       id: t.id,
       status: t.status,
-      processDate: new Date(t.processDate).toISOString(),
+      processDate: t.processDate ? new Date(t.processDate).toISOString() : null,
       items: t.items.map((i) => ({ espnPlayerId: i.playerId, type: i.type })),
       bidAmount: t.bidAmount ?? null,
     })),
