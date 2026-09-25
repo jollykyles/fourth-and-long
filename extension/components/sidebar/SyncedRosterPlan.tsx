@@ -879,7 +879,8 @@ function findSuggestion(
   return null;
 }
 
-function formatProcessDate(iso: string): string {
+function formatProcessDate(iso: string | null): string {
+  if (!iso) return "soon";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

@@ -41,7 +41,7 @@ interface EmptyStarterSlot {
 interface EspnPendingTransaction {
   id: string;
   status: string;
-  processDate: string;
+  processDate: string | null;
   items: Array<{ espnPlayerId: number; type: string }>;
   bidAmount: number | null;
 }
@@ -110,7 +110,8 @@ function lineupSlotLabel(slotId: number): string {
   return FREE_AGENT_POSITIONS.find((p) => p.slotId === slotId)?.label ?? `slot ${slotId}`;
 }
 
-function formatProcessDate(iso: string): string {
+function formatProcessDate(iso: string | null): string {
+  if (!iso) return "soon";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

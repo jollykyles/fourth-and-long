@@ -105,7 +105,12 @@ interface EspnRosterResponse {
     pendingTransactions?: Array<{
       id: string;
       status: string;
-      processDate: number;
+      // Confirmed live, 2026-09-24: not always present — a pending
+      // transaction ESPN hasn't scheduled a process time for yet sends
+      // this as null/missing rather than a real epoch-ms number. See
+      // lib/espn/client.ts's identical field on the web app side for the
+      // real production crash this caused before being null-guarded.
+      processDate: number | null;
       items: Array<{ playerId: number; type: string }>;
       // Confirmed against a real captured pending FAAB claim (bidAmount: 5)
       // — see lib/espn/client.ts's identical field on the web app side.
@@ -131,7 +136,7 @@ interface EspnRosterResponse {
 export interface EspnPendingTransaction {
   id: string;
   status: string;
-  processDate: string; // ISO — converted from ESPN's epoch-ms at parse time
+  processDate: string | null; // ISO — converted from ESPN's epoch-ms at parse time; null when ESPN hasn't scheduled one yet
   items: Array<{ espnPlayerId: number; type: string }>;
   // Only meaningful in a FAAB league — null (not 0) when ESPN doesn't send
   // the field at all.
@@ -241,7 +246,7 @@ export function parseEspnRoster(data: EspnRosterResponse, teamId: number, mySwid
   const pendingTransactions: EspnPendingTransaction[] = (team.pendingTransactions ?? []).map((t) => ({
     id: t.id,
     status: t.status,
-    processDate: new Date(t.processDate).toISOString(),
+    processDate: t.processDate ? new Date(t.processDate).toISOString() : null,
     items: t.items.map((i) => ({ espnPlayerId: i.playerId, type: i.type })),
     bidAmount: t.bidAmount ?? null,
   }));
