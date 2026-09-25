@@ -1494,7 +1494,7 @@ const AUTOPILOT_UPSELL_PREVIEW_ROWS: Array<{ label: string; detail: string }> = 
 function AutopilotUpsellCard({ entitled, leagueName }: { entitled: boolean; leagueName: string }) {
   const router = useRouter();
   return (
-    <section className="relative flex flex-col gap-3 overflow-hidden rounded-card-lg border border-accent/40 bg-accent-dim px-4 py-3.5 shadow-[0_0_0_1px_rgba(0,0,0,0.02)]">
+    <section className="relative flex flex-col gap-3 rounded-card-lg border border-accent/40 bg-accent-dim px-4 py-3.5 shadow-[0_0_0_1px_rgba(0,0,0,0.02)]">
       <div className="flex items-center gap-2">
         <span className="relative flex h-2.5 w-2.5 shrink-0">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
