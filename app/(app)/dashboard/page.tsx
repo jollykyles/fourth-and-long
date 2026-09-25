@@ -1012,7 +1012,12 @@ function DashboardContent() {
               instant the real "yes, entitled" check landed a moment
               later. */}
           {activeLeague && !activeLeague.autopilot_enabled && activeLeague.platform === "espn" && entitled !== null && (
-            <AutopilotUpsellCard entitled={entitled} leagueName={activeLeague.league_name} />
+            <AutopilotUpsellCard
+              entitled={entitled}
+              leagueId={activeLeague.id}
+              leagueName={activeLeague.league_name}
+              onEnabled={() => setLeagues((prev) => prev?.map((l) => (l.id === activeLeague.id ? { ...l, autopilot_enabled: true } : l)) ?? prev)}
+            />
           )}
           {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
         </aside>
@@ -1491,8 +1496,41 @@ const AUTOPILOT_UPSELL_PREVIEW_ROWS: Array<{ label: string; detail: string }> = 
 // NOTHING rendered here at all once a league's autopilot_enabled was
 // false, for any reason (not yet subscribed, or a paying user just hasn't
 // turned it on for this specific team), leaving no discoverable way in.
-function AutopilotUpsellCard({ entitled, leagueName }: { entitled: boolean; leagueName: string }) {
+// Same disclosure copy as extension/(app)/extension/autopilot-connect's
+// DISCLOSURE_ITEMS — deliberately kept in sync (this is the web-native
+// version of that same consent moment, not a lighter/different one).
+const AUTOPILOT_ENABLE_DISCLOSURE =
+  "This turns Auto-Pilot ON for this team — 4th & Long will manage its lineup and waivers automatically. You can turn it back off any time.";
+
+function AutopilotUpsellCard({
+  entitled,
+  leagueId,
+  leagueName,
+  onEnabled,
+}: {
+  entitled: boolean;
+  leagueId: string;
+  leagueName: string;
+  onEnabled: () => void;
+}) {
   const router = useRouter();
+  const [enabling, setEnabling] = useState(false);
+  const [enableError, setEnableError] = useState<string | null>(null);
+
+  async function handleEnable() {
+    setEnabling(true);
+    setEnableError(null);
+    try {
+      const res = await fetch(`/api/leagues/${leagueId}/autopilot-enable`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Couldn't enable Auto-Pilot.");
+      onEnabled();
+    } catch (err) {
+      setEnableError(err instanceof Error ? err.message : "Couldn't enable Auto-Pilot.");
+      setEnabling(false);
+    }
+  }
+
   return (
     <section className="relative flex flex-col gap-3 rounded-card-lg border border-accent/40 bg-accent-dim px-4 py-3.5 shadow-[0_0_0_1px_rgba(0,0,0,0.02)]">
       <div className="flex items-center gap-2">
@@ -1517,11 +1555,18 @@ function AutopilotUpsellCard({ entitled, leagueName }: { entitled: boolean; leag
 
       <div className="flex flex-col gap-2 border-t border-accent/20 pt-3">
         <p className="text-xs text-chalk-dim">
-          {entitled
-            ? `Auto-Pilot isn't on for ${leagueName} yet — enable it from the 4th & Long panel on your ESPN roster page.`
-            : `Turn on lineup + waiver automation for ${leagueName} — every move logged with the real reasoning behind it.`}
+          {entitled ? AUTOPILOT_ENABLE_DISCLOSURE : `Turn on lineup + waiver automation for ${leagueName} — every move logged with the real reasoning behind it.`}
         </p>
-        {!entitled && (
+        {enableError && <p className="text-xs text-accent-x">{enableError}</p>}
+        {entitled ? (
+          <button
+            onClick={handleEnable}
+            disabled={enabling}
+            className="flex w-fit items-center justify-center gap-2 rounded-card bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+          >
+            {enabling ? "Enabling…" : `I understand — enable Auto-Pilot for ${leagueName}`}
+          </button>
+        ) : (
           <button
             onClick={() => router.push(`/extension/upgrade?leagueName=${encodeURIComponent(leagueName)}`)}
             className="flex w-fit items-center justify-center gap-2 rounded-card bg-accent px-4 py-2 text-sm font-bold text-board-deep transition-transform hover:scale-[1.02] active:scale-[0.98]"
