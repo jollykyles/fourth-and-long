@@ -1003,8 +1003,16 @@ function DashboardContent() {
               to already be true, or the extension's own connect flow).
               Shown for ESPN leagues only — Auto-Pilot doesn't do anything
               for Sleeper yet (see /extension/upgrade's own note). */}
-          {activeLeague && !activeLeague.autopilot_enabled && activeLeague.platform === "espn" && (
-            <AutopilotUpsellCard entitled={!!entitled} leagueName={activeLeague.league_name} />
+          {/* entitled !== null (not just truthy) — waiting for the real
+              entitlement check to resolve before rendering anything here
+              at all avoids a real bug found live: rendering immediately
+              off !!entitled showed the not-entitled (blurred + Upgrade
+              button) version first, since entitled starts as null while
+              loading, then visibly collapsed to the plain one-liner the
+              instant the real "yes, entitled" check landed a moment
+              later. */}
+          {activeLeague && !activeLeague.autopilot_enabled && activeLeague.platform === "espn" && entitled !== null && (
+            <AutopilotUpsellCard entitled={entitled} leagueName={activeLeague.league_name} />
           )}
           {canExecute && <LeagueActivitySection entries={leagueActivity} error={leagueActivityError} />}
         </aside>
