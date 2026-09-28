@@ -24,15 +24,23 @@ export const maxDuration = 60;
 //   - Lineup only (computeWaivers: false on decideAutopilotForLeague) —
 //     waivers aren't time-critical the same way, and don't need re-running
 //     hourly.
-//   - Decides and executes in the same request (ignoreHoldWindow: true on
-//     executeAutopilotForLeague) rather than queuing for later review, AND
-//     restricts the swap trigger to hard, factual signals only
-//     (urgentLineupOnly: true on decideAutopilotForLeague — OUT/
-//     INJURY_RESERVE/cannot-play/bye, never the softer "sit" verdict or a
-//     marginal projection edge). Both restrictions exist for the same
-//     reason: this pass has no review window, so it can only safely act on
-//     triggers nobody would rationally want overridden — a judgment-call
-//     swap could otherwise silently re-execute something a user explicitly
+//   - Decides and executes in the same request, scoped via
+//     onlyPendingIds to exactly the rows THIS decide call just queued
+//     (never a blanket "ignore the hold window" — see
+//     executeAutopilotForLeague.ts's own comment on the real live
+//     incident that shape caused: it used to also force-execute any
+//     OTHER still-pending decision for the league, including a soft
+//     "sit" verdict swap the separate daily decide had queued hours
+//     earlier specifically to sit in a real, cancellable review window —
+//     firing it early, over a user's own manual correction made during
+//     that exact window), AND restricts the swap trigger to hard,
+//     factual signals only (urgentLineupOnly: true on
+//     decideAutopilotForLeague — OUT/INJURY_RESERVE/cannot-play/bye,
+//     never the softer "sit" verdict or a marginal projection edge).
+//     Both restrictions exist for the same reason: this pass has no
+//     review window of its own, so it can only safely act on triggers
+//     nobody would rationally want overridden — a judgment-call swap
+//     could otherwise silently re-execute something a user explicitly
 //     cancelled during an earlier review window, since the decision logic
 //     has no memory of past cancellations and just re-evaluates current
 //     roster state fresh every time. A healthy starter whose situation
@@ -87,7 +95,7 @@ export async function GET(req: Request) {
         results.push(decideResult);
         continue;
       }
-      results.push(await executeAutopilotForLeague(league, admin, { ignoreHoldWindow: true }));
+      results.push(await executeAutopilotForLeague(league, admin, { onlyPendingIds: decideResult.decidedPendingIds ?? [] }));
     }
 
     return NextResponse.json({ checkedLeagues: results.length, results });

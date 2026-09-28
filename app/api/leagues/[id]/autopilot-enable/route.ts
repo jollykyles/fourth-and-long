@@ -46,9 +46,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   // mid-day would sit untouched until the next cycle even though it's
   // already enabled — fire once, right now, instead. Never throws (see
   // both functions' own doc comments), so this can't turn a successful
-  // enable into a failed response.
-  await decideAutopilotForLeague(league, admin);
-  await executeAutopilotForLeague(league, admin, { ignoreHoldWindow: true });
+  // enable into a failed response. onlyPendingIds scopes execute to
+  // exactly what this decide call just queued — see
+  // executeAutopilotForLeague.ts's own comment on why a blanket "ignore
+  // the hold window" is unsafe.
+  const decideResult = await decideAutopilotForLeague(league, admin);
+  await executeAutopilotForLeague(league, admin, { onlyPendingIds: decideResult.decidedPendingIds ?? [] });
 
   return NextResponse.json({ ok: true });
 }
