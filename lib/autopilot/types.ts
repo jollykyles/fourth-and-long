@@ -20,4 +20,11 @@ export interface AutopilotRunResult {
   leagueId: string;
   status: string;
   detail?: string;
+  // Only set by decideAutopilotForLeague — the exact autopilot_pending_decisions
+  // row ids it just inserted (empty array if it queued nothing). See
+  // executeAutopilotForLeague.ts's onlyPendingIds option: an immediate-
+  // execute caller passes this straight through, so it only ever acts on
+  // the decisions THIS pass just made — never on some other, older, still
+  // mid-review-window pending row for the same league.
+  decidedPendingIds?: string[];
 }

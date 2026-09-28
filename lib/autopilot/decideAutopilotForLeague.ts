@@ -113,9 +113,11 @@ export async function decideAutopilotForLeague(
       })),
     ];
 
+    let decidedPendingIds: string[] = [];
     if (rows.length > 0) {
-      const { error } = await admin.from("autopilot_pending_decisions").insert(rows);
+      const { data: inserted, error } = await admin.from("autopilot_pending_decisions").insert(rows).select("id");
       if (error) throw new Error(`Couldn't queue pending decisions: ${error.message}`);
+      decidedPendingIds = (inserted ?? []).map((r) => r.id);
     } else {
       await logEspnAction({
         userId: league.user_id,
@@ -130,7 +132,7 @@ export async function decideAutopilotForLeague(
       });
     }
 
-    return { leagueId: league.id, status: `decided_lineup_${lineupDecisions.length}_waivers_${waiverDecisions.length}` };
+    return { leagueId: league.id, status: `decided_lineup_${lineupDecisions.length}_waivers_${waiverDecisions.length}`, decidedPendingIds };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error.";
     await logEspnAction({

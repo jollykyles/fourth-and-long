@@ -51,18 +51,32 @@ async function isNowProtected(
 // runAutopilotForLeague.ts's old single-phase execution loop; every ESPN
 // call and audit_log shape below is unchanged from it.
 //
-// ignoreHoldWindow exists for exactly one caller: app/api/extension/
-// espn-autopilot-connect/route.ts, which fires the moment a user turns
-// Auto-Pilot on for a league they're actively looking at right now — there
-// is no one to review a hold window for, so it decides and executes in the
-// same request rather than leaving a team newly enrolled in a paid feature
-// sitting untouched until the next scheduled decide/execute cycle. Every
-// other caller (the daily cron) leaves this false and respects
-// execute_after normally.
+// onlyPendingIds exists for exactly two callers — app/api/extension/
+// espn-autopilot-connect/route.ts and app/api/cron/autopilot-lineup-recheck/
+// route.ts — both of which decide and execute in the same request and want
+// their own fresh decisions to run immediately rather than wait out the
+// normal hold window. Deliberately scoped to specific ids rather than a
+// blanket "ignore the hold window" boolean (a real bug that shape had,
+// confirmed live 2026-09-27: the hourly lineup-recheck's execute call used
+// to ignore execute_after entirely, which meant it didn't just run its own
+// urgent decisions early — it ALSO force-executed any OTHER still-pending,
+// non-urgent decision for the league, including a soft "sit" verdict swap
+// the regular daily decide had queued hours earlier specifically to sit in
+// a real, cancellable 2-hour review window. That swap fired 8 minutes
+// before its own stated execute_after, silently re-applying a stale
+// lineup call directly over a user's deliberate manual correction made
+// during that window — the exact "no memory of what a human already did"
+// failure this whole decide/hold/review/execute split exists to prevent,
+// just via a different door than the one the original design worried
+// about). Passing the exact ids this same decide call just returned makes
+// that impossible: this can only ever touch decisions from the current
+// request, never something still legitimately sitting in someone else's
+// review window. Every other caller (the daily cron) leaves this unset
+// and respects execute_after normally.
 export async function executeAutopilotForLeague(
   league: AutopilotLeagueRow,
   admin: ReturnType<typeof createAdminClient>,
-  options: { ignoreHoldWindow?: boolean } = {}
+  options: { onlyPendingIds?: string[] } = {}
 ): Promise<AutopilotRunResult> {
   try {
     const entitled = await hasActiveAutopilot(league.user_id);
@@ -70,14 +84,18 @@ export async function executeAutopilotForLeague(
       return { leagueId: league.id, status: "skipped_not_entitled" };
     }
 
+    if (options.onlyPendingIds && options.onlyPendingIds.length === 0) {
+      return { leagueId: league.id, status: "no_pending_decisions" };
+    }
+
     let pendingQuery = admin
       .from("autopilot_pending_decisions")
       .select("id, kind, decision_payload")
       .eq("league_id", league.id)
       .eq("status", "pending");
-    if (!options.ignoreHoldWindow) {
-      pendingQuery = pendingQuery.lte("execute_after", new Date().toISOString());
-    }
+    pendingQuery = options.onlyPendingIds
+      ? pendingQuery.in("id", options.onlyPendingIds)
+      : pendingQuery.lte("execute_after", new Date().toISOString());
     const { data: pendingRows, error: pendingError } = await pendingQuery;
     if (pendingError) throw new Error(`Couldn't load pending decisions: ${pendingError.message}`);
     const pending = (pendingRows ?? []) as PendingDecisionRow[];
