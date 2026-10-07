@@ -20,8 +20,19 @@ jobs:
   decide:
     runs-on: ubuntu-latest
     steps:
+      # --retry: confirmed live, 2026-10-05/10-06, this route's own
+      # refreshDecisionInputs call (shared with autopilot-lineup-recheck)
+      # already runs close to Vercel's 60s Hobby ceiling by design (see
+      # that function's own comment) — a burst of real signal changes
+      # right before game time can intermittently push it past 60s into a
+      # real 504. Safe to retry: a timeout here happens before any
+      # non-idempotent write (the per-league decide loop that inserts
+      # autopilot_pending_decisions rows hasn't started yet), and the
+      # recommendation upserts it's retrying are themselves keyed by
+      # signal_hash/cache-hit, so a retried run just resumes cheaply
+      # rather than redoing paid Claude calls for anything already cached.
       - name: Call autopilot-decide
         run: |
-          curl --fail --show-error --max-time 90 \
+          curl --fail --show-error --max-time 90 --retry 2 --retry-delay 20 --retry-all-errors \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             "https://4thandlong.gg/api/cron/autopilot-decide"

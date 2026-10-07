@@ -32,8 +32,14 @@ jobs:
   recheck:
     runs-on: ubuntu-latest
     steps:
+      # --retry: same reasoning as autopilot-decide.yml's identical
+      # change — this route shares the same refreshDecisionInputs call,
+      # which already runs close to Vercel's 60s ceiling by design and
+      # confirmed live to intermittently 504 on a real signal-change
+      # burst. Kept a shorter retry-delay than the daily decide route
+      # given this pass exists specifically for urgency close to kickoff.
       - name: Call autopilot-lineup-recheck
         run: |
-          curl --fail --show-error --max-time 90 \
+          curl --fail --show-error --max-time 90 --retry 2 --retry-delay 10 --retry-all-errors \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             "https://4thandlong.gg/api/cron/autopilot-lineup-recheck"
