@@ -846,6 +846,20 @@ type Suggestion =
 // it, hence no sleeperPlayerId to look up — currentRank comes out
 // undefined, which the comparisons below already treat as "no floor, any
 // ranked bench player is an upgrade over nothing").
+// ESPN's own confirmed values meaning "not playing this week" — mirrors
+// the web dashboard's identical DISPLAY_OUT_STATUSES/lib/autopilot/
+// lineupDecisions.ts's OUT_INJURY_STATUSES. Real gap found live,
+// 2026-10-07: this suggestion was purely rank-based with no hard-fact
+// filter at all — a season-ending IR player's preseason draft rank
+// doesn't change just because they can never play again, so a literally
+// impossible swap (confirmed: Jaxson Dart, IR, out for the season) could
+// show up as "on your bench" here. Narrower than the web dashboard's
+// equivalent fix: SyncedRosterPlayer doesn't track onBye/gameLocked at
+// all (extension/lib/useEspnRoster.ts), so this only filters what's
+// actually available rather than expanding the synced roster shape just
+// for this one display helper.
+const DISPLAY_OUT_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
+
 function findSuggestion(
   position: string | null,
   currentSleeperPlayerId: string | null,
@@ -858,6 +872,7 @@ function findSuggestion(
 
   const benchOption = bench
     .filter((b) => b.position === position && b.sleeperPlayerId)
+    .filter((b) => b.injuryStatus === null || !DISPLAY_OUT_STATUSES.has(b.injuryStatus))
     .map((b) => ({ player: b, entry: lookup.bySleeperId.get(b.sleeperPlayerId!) }))
     .filter((b): b is { player: SyncedRosterPlayer; entry: DraftBoardEntry } => !!b.entry)
     .sort((a, b) => a.entry.rank - b.entry.rank)[0];
