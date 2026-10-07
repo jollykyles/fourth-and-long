@@ -267,6 +267,24 @@ describe("computeWaiverDecisions", () => {
     expect(decisions[0].reason).toContain("out");
   });
 
+  it("never proposes a handcuff who is themselves on IR/out", () => {
+    const hurtStarter = starter({ espnPlayerId: 100, name: "HurtStarter", team: "SF", injuryStatus: "OUT" });
+    const bench = benchPlayer({ sleeperPlayerId: "b1" });
+    const injuredHandcuffFa = freeAgent({ espnPlayerId: 101, sleeperPlayerId: "fa1", name: "AlsoHurt", injuryStatus: "INJURY_RESERVE" });
+    const depthChart = new Map<string, DepthChartPlayer[]>([
+      ["SF|RB", [{ espnPlayerId: 100, depthRank: 1 }, { espnPlayerId: 101, depthRank: 2 }]],
+    ]);
+    const decisions = computeWaiverDecisions(
+      [bench],
+      new Map([["RB", [injuredHandcuffFa]]]),
+      [],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 80 }],
+      [hurtStarter],
+      depthChart
+    );
+    expect(decisions).toHaveLength(0);
+  });
+
   it("does not trigger a handcuff override for a merely questionable starter", () => {
     const questionableStarter = starter({ espnPlayerId: 100, team: "SF", injuryStatus: "QUESTIONABLE" });
     const bench = benchPlayer({ sleeperPlayerId: "b1" });

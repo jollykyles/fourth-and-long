@@ -142,6 +142,11 @@ function findHandcuffMatch(
     if (!backupEntry) continue;
     const fa = freeAgents.find((f) => f.espnPlayerId === backupEntry.espnPlayerId);
     if (!fa) continue;
+    // A depth chart lists the next man up by role, not health — the
+    // immediate backup can himself be hurt (two injuries at the same
+    // position isn't rare). Same hard-fact bar every other free-agent
+    // pick in this file now holds candidates to.
+    if (fa.injuryStatus !== null && OUT_INJURY_STATUSES.has(fa.injuryStatus)) continue;
     return { fa, starterName: starter.name, starterInjuryStatus: starter.injuryStatus as string };
   }
   return null;
