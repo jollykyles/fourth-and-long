@@ -16,6 +16,7 @@
 import {
   buildRankLookup,
   verdictFor,
+  OUT_INJURY_STATUSES,
   type DecisionRosterPlayer,
   type DraftBoardRank,
   type WeeklyRecommendation,
@@ -34,6 +35,14 @@ export interface FreeAgentCandidate {
   // as a fallback signal for free agents with no preseason draft-board
   // rank at all (see the trending-pickup branch below).
   percentOwned: number;
+  // ESPN's own injuryStatus for this free agent (lib/espn/freeAgents.ts
+  // already fetches it) — real gap found live, 2026-10-07: a free agent's
+  // PRESEASON draft-board rank doesn't change just because they went on
+  // season-ending IR mid-season, so without this a genuinely unplayable
+  // player (confirmed: De'Von Achane, torn ACL, season-ending IR) could
+  // still be "the best-ranked free agent" and get proposed as a real
+  // waiver claim.
+  injuryStatus: string | null;
 }
 
 export interface WaiverDecision {
@@ -178,6 +187,11 @@ export function computeWaiverDecisions(
 
     const rankedFreeAgent = (freeAgentsByPosition.get(position) ?? [])
       .filter((fa) => fa.sleeperPlayerId)
+      // A preseason draft-board rank doesn't know a player went on
+      // season-ending IR mid-season — never propose adding someone who
+      // can't actually play, same hard-fact bar bestBenchOption already
+      // holds a bench starter candidate to.
+      .filter((fa) => fa.injuryStatus === null || !OUT_INJURY_STATUSES.has(fa.injuryStatus))
       .map((fa) => ({ fa, rank: ranks.bySleeperId.get(fa.sleeperPlayerId!) }))
       .filter((x): x is { fa: FreeAgentCandidate; rank: number } => x.rank !== undefined)
       .sort((a, b) => a.rank - b.rank)[0];

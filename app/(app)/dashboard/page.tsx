@@ -175,12 +175,24 @@ interface Suggestion {
 // exists for that here yet), and never a cross-position FLEX suggestion
 // (ESPN's real FLEX/slot-legality rules aren't decoded here — same
 // conservative scoping as the extension's version).
+// ESPN's own confirmed values meaning "not playing this week" — mirrors
+// lib/autopilot/lineupDecisions.ts's identical OUT_INJURY_STATUSES. Real
+// gap found live, 2026-10-07: this suggestion is purely rank-based, with
+// no hard-fact filter at all — a season-ending IR player's preseason
+// draft rank doesn't change just because they can never play again, so
+// without this a literally impossible swap (confirmed: Jaxson Dart, IR,
+// out for the season) could show up as "on your bench" here even though
+// the real decision engine (bestBenchOption) already correctly excludes
+// that exact player from ever being proposed as a real swap.
+const DISPLAY_OUT_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
+
 function findSuggestion(position: string | null, currentSleeperPlayerId: string | null, lookup: BoardLookup, bench: RosterPlayer[]): Suggestion | null {
   if (!position) return null;
   const currentRank = currentSleeperPlayerId ? lookup.bySleeperId.get(currentSleeperPlayerId)?.rank : undefined;
 
   const benchOption = bench
     .filter((b) => b.position === position && b.sleeperPlayerId)
+    .filter((b) => (b.injuryStatus === null || !DISPLAY_OUT_STATUSES.has(b.injuryStatus)) && !b.onBye && !b.gameLocked)
     .map((b) => ({ player: b, entry: lookup.bySleeperId.get(b.sleeperPlayerId!) }))
     .filter((b): b is { player: RosterPlayer; entry: DraftBoardEntry } => !!b.entry)
     .sort((a, b) => a.entry.rank - b.entry.rank)[0];

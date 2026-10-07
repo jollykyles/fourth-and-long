@@ -50,6 +50,7 @@ function freeAgent(overrides: Partial<FreeAgentCandidate> = {}): FreeAgentCandid
     position: "RB",
     status: "FREEAGENT",
     percentOwned: 0,
+    injuryStatus: null,
     ...overrides,
   };
 }
@@ -91,6 +92,21 @@ describe("computeWaiverDecisions", () => {
     );
     expect(decisions).toHaveLength(1);
     expect(decisions[0]).toMatchObject({ addName: "GoodFA", dropName: "WorseBench", position: "RB", addRank: 20, dropRank: 90 });
+  });
+
+  it("never proposes adding a free agent on season-ending IR, even if better ranked than the bench", () => {
+    const worseBench = benchPlayer({ sleeperPlayerId: "worse", name: "WorseBench" });
+    const injuredFa = freeAgent({ sleeperPlayerId: "fa1", name: "InjuredFA", injuryStatus: "INJURY_RESERVE" });
+    const decisions = computeWaiverDecisions(
+      [worseBench],
+      new Map([["RB", [injuredFa]]]),
+      [],
+      [
+        { sleeperPlayerId: "worse", position: "RB", rank: 90 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toHaveLength(0);
   });
 
   it("never proposes dropping a bench player with a 'start' verdict", () => {

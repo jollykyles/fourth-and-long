@@ -8,8 +8,10 @@
 import { IR_SLOT_ID, FLEX_SLOT_ID } from "@/lib/espn/client";
 
 // ESPN's own confirmed injuryStatus values (see lib/espn/client.ts) —
-// these two specifically mean "not playing this week."
-const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
+// these two specifically mean "not playing this week." Exported — see
+// waiverDecisions.ts's own use for a free-agent candidate, same hard-fact
+// filter the bench-comparison logic below already applies.
+export const OUT_INJURY_STATUSES = new Set(["OUT", "INJURY_RESERVE"]);
 
 // A starter/empty-slot occupying FLEX (lineupSlotId 23) can be swapped/
 // filled from any of these positions, not just a single one — the roster's
