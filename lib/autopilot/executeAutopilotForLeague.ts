@@ -340,11 +340,15 @@ export async function executeAutopilotForLeague(
         // dropRank null (the drop candidate isn't ranked at all) is
         // treated as the largest possible rank improvement, same
         // direction as the rest of this project's "unranked is worse
-        // than any ranked player" convention. addRank null only happens
-        // via waiverDecisions.ts's trending-pickup fallback (ownership%,
-        // not rank), which only ever fires alongside a null dropRank — but
-        // guarded independently here since there's no numeric gap to
-        // compute either way.
+        // than any ranked player" convention. addRank null now only
+        // happens via waiverDecisions.ts's handcuff override (a real
+        // depth-chart backup is often an unranked deep-bench player,
+        // deliberately picked on confidence rather than rank) — the old
+        // ownership%-based trending-pickup fallback that used to be the
+        // other source of a null addRank was removed 2026-09-03 (see that
+        // file's own comment), but a handcuff is exactly the kind of pick
+        // worth guarding independently here too, since there's no numeric
+        // gap to compute either way.
         const rankGap =
           decision.dropRank === null || decision.addRank === null ? Infinity : Math.max(0, decision.dropRank - decision.addRank);
         const aggressiveness: FaabAggressiveness = league.faab_bid_aggressiveness === "aggressive" ? "aggressive" : "conservative";
