@@ -73,7 +73,17 @@ export async function POST(req: Request) {
       if (plan === "monthly" && session.subscription) {
         stripeSubscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription.id;
         const subscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
-        currentPeriodEnd = new Date(subscription.items.data[0].current_period_end * 1000).toISOString();
+        // Null-safe for the same reason as the customer.subscription.updated
+        // case below — subscription.items.data is a plain array with no
+        // runtime guarantee of a first element, and a crash right here is
+        // the worst possible place for it: it happens BEFORE the insert
+        // just below, so a real charge would go through with no
+        // subscriptions row and no entitlement ever granted, silently.
+        // null is still a legitimate value for this column (see its own
+        // comment on the insert), so this stays honest rather than
+        // guessing a date.
+        const rawPeriodEnd = subscription.items.data[0]?.current_period_end;
+        currentPeriodEnd = rawPeriodEnd ? new Date(rawPeriodEnd * 1000).toISOString() : null;
       }
 
       await admin.from("subscriptions").insert({
@@ -93,7 +103,19 @@ export async function POST(req: Request) {
 
     case "customer.subscription.updated": {
       const subscription = event.data.object as Stripe.Subscription;
-      const currentPeriodEnd = new Date(subscription.items.data[0].current_period_end * 1000).toISOString();
+      // subscription.items.data is typed as a plain array — nothing
+      // guarantees a first element at runtime, and this is the exact same
+      // unguarded new Date(possibly-missing-value) shape that caused a
+      // real, confirmed production crash elsewhere (see lib/espn/
+      // client.ts's EspnPendingTransaction.processDate fix) — there it
+      // took down an entire Auto-Pilot sweep; here it would take down a
+      // real billing-status update and leave Stripe retrying a webhook
+      // that will never succeed. Null-safe: status alone is still fully
+      // computable from subscription.status regardless, so a missing
+      // item only skips refreshing current_period_end rather than
+      // failing the whole update.
+      const rawPeriodEnd = subscription.items.data[0]?.current_period_end;
+      const currentPeriodEnd = rawPeriodEnd ? new Date(rawPeriodEnd * 1000).toISOString() : null;
       // "active" or "trialing" both mean the customer can use Auto-Pilot.
       // "past_due" (a declined card, during Stripe's own dunning retry
       // window — the subscription is NOT cancelled yet) is kept as its own
@@ -111,7 +133,15 @@ export async function POST(req: Request) {
             : "canceled";
       await admin
         .from("subscriptions")
-        .update({ status, current_period_end: currentPeriodEnd, updated_at: new Date().toISOString() })
+        .update({
+          status,
+          // Only touches current_period_end when this event actually gave
+          // us a real one — explicitly writing null here would wipe out a
+          // perfectly good existing value for no reason, on an update that
+          // otherwise has nothing to do with the billing period at all.
+          ...(currentPeriodEnd ? { current_period_end: currentPeriodEnd } : {}),
+          updated_at: new Date().toISOString(),
+        })
         .eq("stripe_subscription_id", subscription.id);
       break;
     }
