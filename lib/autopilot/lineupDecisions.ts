@@ -310,10 +310,26 @@ export function computeLineupDecisions(
       starter.projectedPoints !== null &&
       option.projectedPoints !== null &&
       option.projectedPoints - starter.projectedPoints >= PROJECTION_SWAP_MARGIN;
+    // A "sit" verdict is real, qualitative judgment Claude might have
+    // genuine information behind (a buried depth chart note, a game-script
+    // read) — but it must never win out over a bench option that's ALSO
+    // worse by the one hard number both players share. Real, confirmed
+    // production incident, 2026-10 (see executeAutopilotForLeague.ts's own
+    // comment on the Cam Skattebo case this exact gap already caused
+    // once): three separate "sit"-triggered swaps proposed benching the
+    // HIGHER-projected starter for a LOWER-projected bench option —
+    // strictly backwards, regardless of whatever the verdict's qualitative
+    // reasoning claimed. A credible "sit" still needs no POSITIVE margin
+    // (unlike isProjectionUpgrade below — this stays a qualitative trigger,
+    // not a quantitative one), just needs to not be flatly contradicted by
+    // the numbers in the wrong direction.
+    const sitVerdictIsCredible =
+      verdict === "sit" &&
+      (starter.projectedPoints === null || option.projectedPoints === null || option.projectedPoints >= starter.projectedPoints);
     // urgentOnly drops the two judgment-call triggers (verdict "sit", a
     // marginal projection edge) — see this function's own param comment
     // for why an immediate-execute caller can't safely act on those.
-    const swapTriggered = urgentOnly ? cannotPlay || isOutInjury || starter.onBye : verdict === "sit" || cannotPlay || isOutInjury || starter.onBye || isProjectionUpgrade;
+    const swapTriggered = urgentOnly ? cannotPlay || isOutInjury || starter.onBye : sitVerdictIsCredible || cannotPlay || isOutInjury || starter.onBye || isProjectionUpgrade;
     if (!swapTriggered) {
       // Same comparison the swap trigger above just failed, narrated
       // instead of discarded — this is the actual "why is McCaffrey still
@@ -324,7 +340,9 @@ export function computeLineupDecisions(
           ? `Verdict "start" this week`
           : verdict === "flex-toss-up"
             ? "Rated a toss-up, not a clear downgrade"
-            : "No injury, bye, or sit-verdict signal";
+            : verdict === "sit"
+              ? `Verdict "sit", but the bench option projects lower too — not a credible swap`
+              : "No injury, bye, or sit-verdict signal";
       const edge = option.projectedPoints !== null && starter.projectedPoints !== null ? option.projectedPoints - starter.projectedPoints : null;
       const comparisonClause =
         edge !== null
@@ -352,7 +370,7 @@ export function computeLineupDecisions(
     const reason =
       cannotPlay
         ? `Can't play this week (per recent news) — ${pointsClause}.`
-        : verdict === "sit"
+        : sitVerdictIsCredible
           ? `Verdict "sit" this week — ${pointsClause}.`
           : isOutInjury
             ? `Injury status ${starter.injuryStatus} — ${pointsClause}.`

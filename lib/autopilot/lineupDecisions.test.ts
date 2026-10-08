@@ -55,6 +55,25 @@ describe("computeLineupDecisions — swap trigger", () => {
     expect(decisions[0]).toMatchObject({ kind: "swap", starterEspnPlayerId: starter.espnPlayerId, benchEspnPlayerId: bench.espnPlayerId });
   });
 
+  it("does NOT swap a 'sit' verdict starter for a bench option that projects even lower", () => {
+    // Real, confirmed production incident: a "sit" verdict fired even
+    // though the bench "replacement" projected LOWER than the starter
+    // being benched — strictly backwards regardless of the verdict's own
+    // qualitative reasoning. A credible "sit" needs the bench option to
+    // at least not be contradicted by the one hard number both share.
+    const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1", projectedPoints: 13.3 });
+    const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1", projectedPoints: 11.0 });
+    const { decisions, holds } = computeLineupDecisions(
+      [starter, bench],
+      [],
+      [{ sleeperPlayerId: "s1", verdict: "sit" }],
+      [{ sleeperPlayerId: "b1", position: "RB", rank: 5 }]
+    );
+    expect(decisions).toHaveLength(0);
+    expect(holds).toHaveLength(1);
+    expect(holds[0].reason).toContain("not a credible swap");
+  });
+
   it("swaps a starter with a 'cannot-play' verdict, same urgency as OUT/IR", () => {
     const starter = player({ isStarter: true, position: "RB", sleeperPlayerId: "s1" });
     const bench = player({ isStarter: false, position: "RB", sleeperPlayerId: "b1" });
