@@ -6,7 +6,7 @@ import { getEspnTeamRosterDetailed, IR_SLOT_ID } from "@/lib/espn/client";
 import { hasActiveAutopilot } from "@/lib/subscriptions/hasActiveAutopilot";
 import { logEspnAction } from "@/lib/audit/logEspnAction";
 import { computeFaabBid, type FaabAggressiveness } from "@/lib/autopilot/faabBid";
-import type { LineupDecision } from "@/lib/autopilot/lineupDecisions";
+import { OUT_INJURY_STATUSES, type LineupDecision } from "@/lib/autopilot/lineupDecisions";
 import type { WaiverDecision } from "@/lib/autopilot/waiverDecisions";
 import type { AutopilotLeagueRow, AutopilotRunResult } from "@/lib/autopilot/types";
 
@@ -140,6 +140,35 @@ export async function executeAutopilotForLeague(
           requestPayload: { decision, reason: decision.reason },
           resultStatus: "error",
           errorMessage: "Skipped — this player was added to your protected list after Auto-Pilot decided this.",
+        });
+        continue;
+      }
+
+      // A decision can sit queued for up to DECIDE_HOLD_HOURS (2h) before
+      // this runs — real gap found live, 2026-10-07, same shape as the
+      // hold-window incident this file's own onlyPendingIds fix addressed:
+      // decide correctly picked a healthy bench player to swap/fill in,
+      // but nothing re-verified that was STILL true by the time this
+      // actually executes. The fresh detailed.players fetch above already
+      // has current data for free — just needed to actually be checked
+      // for the specific player about to be brought IN.
+      const incomingEspnPlayerId = decision.kind === "swap" || decision.kind === "fill" ? decision.benchEspnPlayerId : null;
+      const incoming = incomingEspnPlayerId !== null ? detailed.players.find((p) => p.espnPlayerId === incomingEspnPlayerId) : undefined;
+      if (incoming && (incoming.onBye || (incoming.injuryStatus !== null && OUT_INJURY_STATUSES.has(incoming.injuryStatus)))) {
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .eq("id", row.id);
+        await logEspnAction({
+          userId: league.user_id,
+          actor: "autopilot",
+          leagueId: league.id,
+          espnLeagueId: league.espn_league_id,
+          espnTeamId: league.espn_team_id,
+          action: decision.kind === "swap" ? "autopilot_lineup_swap" : "autopilot_lineup_fill",
+          requestPayload: { decision, reason: decision.reason },
+          resultStatus: "error",
+          errorMessage: `Skipped — ${incoming.name} ${incoming.onBye ? "went on bye" : `became ${incoming.injuryStatus}`} after Auto-Pilot decided this, before it actually ran.`,
         });
         continue;
       }
