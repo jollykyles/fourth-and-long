@@ -88,6 +88,36 @@ export async function executeAutopilotForLeague(
       return { leagueId: league.id, status: "no_pending_decisions" };
     }
 
+    // Real, confirmed incident, 2026-10-09: a league left disabled for
+    // weeks meant nothing ever ran to execute OR expire its queued
+    // decisions — they just sat as "pending" indefinitely. Re-enabling
+    // the league surfaced three-day-old decisions, built from signals
+    // (and, in this exact case, pre-dating real bug fixes) that were
+    // long since stale, with nothing stopping them from executing the
+    // instant they became eligible again. A decision is only ever
+    // actually meant to wait out its short DECIDE_HOLD_HOURS review
+    // window (2h) before the next daily execute picks it up — anything
+    // still sitting unexecuted a full day past that is presumptively
+    // stale and gets expired below instead of ever being blindly run.
+    if (!options.onlyPendingIds) {
+      const staleThreshold = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: staleRows } = await admin
+        .from("autopilot_pending_decisions")
+        .select("id")
+        .eq("league_id", league.id)
+        .eq("status", "pending")
+        .lt("execute_after", staleThreshold);
+      if (staleRows && staleRows.length > 0) {
+        await admin
+          .from("autopilot_pending_decisions")
+          .update({ status: "failed", executed_at: new Date().toISOString() })
+          .in(
+            "id",
+            staleRows.map((r) => r.id)
+          );
+      }
+    }
+
     let pendingQuery = admin
       .from("autopilot_pending_decisions")
       .select("id, kind, decision_payload")
