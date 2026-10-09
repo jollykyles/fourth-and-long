@@ -182,11 +182,29 @@ export function computeWaiverDecisions(
     );
     if (positionBench.length === 0) continue;
 
-    // The single worst-ranked bench player at this position — unranked
-    // (not on the draft board at all) counts as worse than any ranked one.
+    // The single worst bench player at this position. Real gap found
+    // live, 2026-10-09: this used to be rank-only, treating an unranked
+    // bench player as automatically the worst one regardless of real,
+    // current production — the exact "unranked isn't automatically
+    // worthless" mistake already fixed elsewhere in this file (the
+    // trending-pickup fallback), just reintroduced here in the opposite
+    // direction. Now prefers this week's real ESPN projection when BOTH
+    // candidates being compared have one, same philosophy
+    // lib/autopilot/lineupDecisions.ts's bestBenchOption already uses for
+    // exactly this reason — a week-specific, matchup-aware number beats a
+    // static preseason rank for "how good is this player right now."
+    // Falls back to rank (unranked still counts as worse than any ranked
+    // one) whenever a real projection isn't available for both sides,
+    // same honest-uncertainty handling used throughout this codebase
+    // rather than treating a missing number as proof of anything.
     const withRank = positionBench
-      .map((p) => ({ player: p, rank: ranks.bySleeperId.get(p.sleeperPlayerId!) ?? null }))
-      .sort((a, b) => (b.rank ?? Infinity) - (a.rank ?? Infinity));
+      .map((p) => ({ player: p, rank: ranks.bySleeperId.get(p.sleeperPlayerId!) ?? null, projectedPoints: p.projectedPoints }))
+      .sort((a, b) => {
+        if (a.projectedPoints !== null && b.projectedPoints !== null) return a.projectedPoints - b.projectedPoints;
+        if (a.projectedPoints !== null) return 1;
+        if (b.projectedPoints !== null) return -1;
+        return (b.rank ?? Infinity) - (a.rank ?? Infinity);
+      });
     const dropCandidate = withRank[0];
     if (verdictFor(dropCandidate.player.sleeperPlayerId, recommendations) === "start") continue;
 
