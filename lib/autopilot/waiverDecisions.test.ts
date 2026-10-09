@@ -146,6 +146,28 @@ describe("computeWaiverDecisions", () => {
     expect(decisions[0].dropName).toBe("RankedMediocre");
   });
 
+  it("never picks a bye-week bench player as the drop candidate over a non-bye alternative", () => {
+    // Real scenario: an elite, unranked-but-productive player's
+    // projectedPoints is null this week specifically because he's on
+    // bye — not because he's bad. A real, if mediocre, non-bye bench
+    // option should be picked as the drop candidate instead, even though
+    // its own real number nominally "beats" the bye player's null.
+    const byeStar = benchPlayer({ sleeperPlayerId: "byestar", name: "ByeWeekStar", onBye: true, projectedPoints: null });
+    const nonByeMediocre = benchPlayer({ sleeperPlayerId: "mediocre", name: "NonByeMediocre", onBye: false, projectedPoints: 4.1 });
+    const fa = freeAgent({ sleeperPlayerId: "fa1", name: "GoodFA" });
+    const decisions = computeWaiverDecisions(
+      [byeStar, nonByeMediocre],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "mediocre", position: "RB", rank: 90 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].dropName).toBe("NonByeMediocre");
+  });
+
   it("ignores an unranked free agent", () => {
     const bench = benchPlayer({ sleeperPlayerId: "b1" });
     const unrankedFa = freeAgent({ sleeperPlayerId: "fa1" });

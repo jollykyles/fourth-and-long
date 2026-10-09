@@ -182,6 +182,18 @@ export function computeWaiverDecisions(
     );
     if (positionBench.length === 0) continue;
 
+    // Real gap found live, 2026-10-09, same day as the fix below it: a
+    // bye-week player's projectedPoints is null for a completely
+    // different reason than "ESPN hasn't projected them" — there's no
+    // game to project at all. That's a one-week scheduling fact, not
+    // evidence of low value, so it must never feed into "who's the worst
+    // bench player" the way an unprojected player's null otherwise does
+    // just below. Prefer a non-bye candidate whenever one exists; only
+    // fall back to considering a bye-week player if every bench option at
+    // this position is on bye this week (nothing else to compare at all).
+    const nonByeBench = positionBench.filter((p) => !p.onBye);
+    const dropCandidatePool = nonByeBench.length > 0 ? nonByeBench : positionBench;
+
     // The single worst bench player at this position. Real gap found
     // live, 2026-10-09: this used to be rank-only, treating an unranked
     // bench player as automatically the worst one regardless of real,
@@ -197,7 +209,7 @@ export function computeWaiverDecisions(
     // one) whenever a real projection isn't available for both sides,
     // same honest-uncertainty handling used throughout this codebase
     // rather than treating a missing number as proof of anything.
-    const withRank = positionBench
+    const withRank = dropCandidatePool
       .map((p) => ({ player: p, rank: ranks.bySleeperId.get(p.sleeperPlayerId!) ?? null, projectedPoints: p.projectedPoints }))
       .sort((a, b) => {
         if (a.projectedPoints !== null && b.projectedPoints !== null) return a.projectedPoints - b.projectedPoints;
