@@ -437,6 +437,38 @@ function useAutopilotActivity(leagueId: string | null, enabled: boolean) {
   return { entries, error };
 }
 
+// Mirrors app/api/leagues/[id]/stash-candidates/route.ts's StashCandidateItem.
+interface StashCandidateItem {
+  espnPlayerId: number;
+  name: string;
+  position: string;
+  team: string | null;
+  draftBoardRank: number | null;
+  returnEstimate: string | null;
+  reasoning: string;
+}
+
+function useStashCandidates(leagueId: string | null, enabled: boolean) {
+  const [items, setItems] = useState<StashCandidateItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leagueId || !enabled) {
+      setItems(null);
+      return;
+    }
+    fetch(`/api/leagues/${leagueId}/stash-candidates`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) setError(data.error);
+        else setItems(data.items);
+      })
+      .catch(() => setError("Couldn't load stash candidates."));
+  }, [leagueId, enabled]);
+
+  return { items, error };
+}
+
 // Mirrors lib/espn/activity.ts's LeagueActivityEntry (plus resolved
 // names, added server-side in the route) exactly.
 interface LeagueActivityEntry {
@@ -688,6 +720,7 @@ function DashboardContent() {
     error: suggestionsError,
   } = useSuggestions(activeLeagueId, canExecute);
   const { entries: leagueActivity, error: leagueActivityError } = useLeagueActivity(activeLeagueId, canExecute);
+  const { items: stashCandidates, error: stashCandidatesError } = useStashCandidates(activeLeagueId, canExecute);
   const { protectedIds, toggle: toggleProtect } = useProtectedPlayers(activeLeagueId);
   const {
     decisions: pendingDecisions,
@@ -1190,6 +1223,8 @@ function DashboardContent() {
               isFaabLeague={roster?.isFaabLeague ?? false}
               onAdd={(s, bidAmount) => executeWaiverClaim(s.addEspnPlayerId, s.addName, s.addStatus, s.dropEspnPlayerId, s.dropName, bidAmount)}
             />
+
+            <StashCandidatesSection items={stashCandidates} error={stashCandidatesError} onReview={jumpToFreeAgents} />
 
             {activeLeagueId && (
               <div ref={freeAgentsRef}>
@@ -1956,6 +1991,61 @@ function WaiverSuggestionsSection({
               </li>
             );
           })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// Free agents who are currently hurt but genuinely worth grabbing before
+// they're healthy — a real, different question from WaiverSuggestionsSection
+// above (which only ever proposes someone usable THIS week). Deliberately
+// never offers a direct "Add" here the way that section does: picking who
+// to drop for a player you can't start yet is exactly the kind of
+// judgment call worth making deliberately in the free-agent browser
+// itself, not a button away from a note about who's injured. "Review"
+// jumps there instead, same navigation the roster's own "no one at this
+// position" callouts already use.
+function StashCandidatesSection({
+  items,
+  error,
+  onReview,
+}: {
+  items: StashCandidateItem[] | null;
+  error: string | null;
+  onReview: (positionLabel: string) => void;
+}) {
+  if (error || (items && items.length === 0)) return null;
+  return (
+    <section className="flex flex-col gap-2 rounded-card border border-accent/30 bg-accent-dim px-4 py-3">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-accent">💎 Worth stashing</h2>
+      {!items && <p className="text-sm text-chalk-dim">Checking injured free agents…</p>}
+      {items && items.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {items.map((s) => (
+            <li key={s.espnPlayerId} className="flex items-center justify-between gap-2 text-sm">
+              <div className="min-w-0">
+                <p className="text-chalk">
+                  <span className="font-medium">{s.name}</span>{" "}
+                  <span className="text-xs text-chalk-dim">
+                    {s.position}
+                    {s.team ? ` · ${s.team}` : ""}
+                    {s.draftBoardRank ? ` · #${s.draftBoardRank} at position (preseason)` : ""}
+                  </span>
+                </p>
+                <p className="text-xs text-chalk-dim">
+                  {s.returnEstimate ? `${s.returnEstimate} — ` : ""}
+                  {s.reasoning}
+                </p>
+              </div>
+              <button
+                onClick={() => onReview(s.position)}
+                className="shrink-0 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-board-deep"
+              >
+                Review
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </section>

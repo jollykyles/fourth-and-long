@@ -41,3 +41,13 @@ jobs:
           curl --fail --show-error --max-time 60 \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             "https://4thandlong.gg/api/cron/refresh-depth-charts"
+
+      - name: Refresh stash candidates
+        # Reads the recommendations table the step above just refreshed —
+        # deliberately runs after it, not in parallel, so a stash
+        # assessment is always based on today's reasoning, not
+        # yesterday's.
+        run: |
+          curl --fail --show-error --max-time 60 \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://4thandlong.gg/api/cron/refresh-stash-candidates"
