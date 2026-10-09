@@ -124,6 +124,28 @@ describe("computeWaiverDecisions", () => {
     expect(decisions).toEqual([]);
   });
 
+  it("never picks an unranked bench player with a real, strong projection as the drop candidate over a ranked one", () => {
+    // Real scenario: an elite, currently-producing player with no
+    // preseason draft-board rank (an aging star who outperformed a
+    // cautious preseason ranking) sits next to a merely mediocre but
+    // ranked bench player. The ranked-but-worse one should be picked as
+    // the drop candidate, not the unranked star.
+    const unrankedStar = benchPlayer({ sleeperPlayerId: "star", name: "UnrankedStar", projectedPoints: 14.2 });
+    const rankedMediocre = benchPlayer({ sleeperPlayerId: "mediocre", name: "RankedMediocre", projectedPoints: 4.1 });
+    const fa = freeAgent({ sleeperPlayerId: "fa1", name: "GoodFA" });
+    const decisions = computeWaiverDecisions(
+      [unrankedStar, rankedMediocre],
+      new Map([["RB", [fa]]]),
+      [],
+      [
+        { sleeperPlayerId: "mediocre", position: "RB", rank: 90 },
+        { sleeperPlayerId: "fa1", position: "RB", rank: 20 },
+      ]
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].dropName).toBe("RankedMediocre");
+  });
+
   it("ignores an unranked free agent", () => {
     const bench = benchPlayer({ sleeperPlayerId: "b1" });
     const unrankedFa = freeAgent({ sleeperPlayerId: "fa1" });
